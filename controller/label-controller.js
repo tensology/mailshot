@@ -236,6 +236,33 @@ export const moveEmailsToLabel = async (request, response) => {
             return response.status(400).json('That name is reserved for a system mailbox');
         }
 
+        if (request.body.remove === true) {
+            if (isMailboxStoreReady()) {
+                const updated = await getMailboxRepository().removeLabel(ids, labelSlug);
+                return response.status(200).json({ label: labelSlug, updated });
+            }
+
+            const dbIds = [];
+            let updated = 0;
+            for (const id of ids) {
+                const current = await findEmailRecord(id);
+                if (current?.source === 'cache') {
+                    const labels = current.email.labels || [];
+                    if (labels.includes(labelSlug) && updateCachedEmail(id, { labels: labels.filter((slug) => slug !== labelSlug) })) {
+                        updated += 1;
+                    }
+                } else if (current) {
+                    dbIds.push(id);
+                }
+            }
+            if (dbIds.length) {
+                const result = await Email.updateMany({ _id: { $in: dbIds }, labels: labelSlug }, { $pull: { labels: labelSlug } });
+                updated += result.modifiedCount;
+            }
+            if (!isDbConnected()) saveMailboxCacheToDisk();
+            return response.status(200).json({ label: labelSlug, updated });
+        }
+
         let label = getLabelBySlug(labelSlug);
 
         if (!label) {

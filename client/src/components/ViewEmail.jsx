@@ -4,6 +4,7 @@ import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import useApi from '../hooks/useApi';
 import { API_URLS } from '../services/api.urls';
 import {
+    clearEmailListCache,
     markEmailReadInCache,
     requestMailboxCountsRefresh,
     removeEmailsFromListCache,
@@ -47,7 +48,7 @@ const ViewEmail = () => {
     const { openComposeDraft } = useCompose();
     const getThreadService = useApi(API_URLS.getEmailThread);
     const { labels, labelNameMap } = useLabels();
-    const updateEmailLabelsService = useApi(API_URLS.updateEmailLabels);
+    const removeLabelService = useApi(API_URLS.moveEmailsToLabel);
     const toggleReadService = useApi(API_URLS.toggleReadMail);
     const archiveEmailsService = useApi(API_URLS.archiveEmails);
     const restoreArchivedEmailsService = useApi(API_URLS.restoreArchivedEmails);
@@ -68,7 +69,6 @@ const ViewEmail = () => {
         openReadSummaryMenu
     } = useReadSummary();
     const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
-    const [emailLabels, setEmailLabels] = useState([]);
     const [thread, setThread] = useState([]);
     const [snackbar, setSnackbar] = useState({ open: false, message: '', severity: 'success' });
     const [loadError, setLoadError] = useState('');
@@ -76,7 +76,8 @@ const ViewEmail = () => {
     const { type, id } = useParams();
     const navigate = useNavigate();
     const location = useLocation();
-    const backUrl = `/emails/${type || 'inbox'}${location.search || ''}`;
+    const labelFilter = new URLSearchParams(location.search).get('label');
+    const backUrl = `/emails/${labelFilter ? 'allmail' : type || 'inbox'}${location.search || ''}`;
     const toolbarButtonClass = 'border-0 bg-transparent shadow-none hover:bg-transparent hover:shadow-none';
 
     useEffect(() => () => {
@@ -126,11 +127,12 @@ const ViewEmail = () => {
     const latestEmailId = sortedThread[0]?._id || '';
     const primaryEmail = sortedThread[0] || thread.find((message) => message._id === id) || null;
 
-    useEffect(() => {
-        if (primaryEmail?.labels) {
-            setEmailLabels(primaryEmail.labels);
-        }
-    }, [primaryEmail]);
+    const emailLabels = primaryEmail?.labels || [];
+    const appliedLabels = new Map();
+    for (const label of labels) {
+        const count = thread.filter((message) => message.labels?.includes(label.slug)).length;
+        appliedLabels.set(label.slug, count > 0 && (count === thread.length ? true : 'mixed'));
+    }
 
     useEffect(() => {
         if (!primaryEmail || confirmDeleteOpen) {
@@ -250,12 +252,20 @@ const ViewEmail = () => {
         });
     };
 
-    const saveLabels = async (nextLabels) => {
-        setEmailLabels(nextLabels);
-        const result = await updateEmailLabelsService.call({ labels: nextLabels }, `${primaryEmail._id}/labels`);
+    const removeLabel = async (label, ids) => {
+        if (removeLabelService.isLoading) return;
+        const result = await removeLabelService.call({ ids, label, remove: true });
         if (result.error) {
             setSnackbar({ open: true, message: result.error, severity: 'error' });
+            return;
         }
+
+        setThread((current) => current.map((message) => ids.includes(message._id)
+            ? { ...message, labels: (message.labels || []).filter((slug) => slug !== label) }
+            : message));
+        clearEmailListCache();
+        requestMailboxCountsRefresh();
+        setSnackbar({ open: true, message: `Removed ${getLabelDisplayName(label, labelNameMap)}`, severity: 'success' });
     };
 
     const getCurrentEmailSelectionIds = () => getThreadSelectionIds({
@@ -270,12 +280,15 @@ const ViewEmail = () => {
             return;
         }
 
-        setEmailLabels((current) => (
-            current.includes(labelSlug) ? current : [...current, labelSlug]
-        ));
+        setThread((current) => current.map((message) => {
+            const currentLabels = message.labels || [];
+            return ids.includes(message._id) && !currentLabels.includes(labelSlug)
+                ? { ...message, labels: [...currentLabels, labelSlug] }
+                : message;
+        }));
+        clearEmailListCache();
 
-        if (type === 'inbox' || type === 'bin') {
-            removeEmailsFromListCache(ids?.length ? ids : getCurrentEmailSelectionIds());
+        if (!labelFilter && (type === 'inbox' || type === 'bin')) {
             navigate(backUrl);
         }
     };
@@ -283,7 +296,7 @@ const ViewEmail = () => {
     const confirmMoveToLabel = (labelSlug) => {
         const message = `Moved to ${getLabelDisplayName(labelSlug, labelNameMap)}`;
 
-        if (type === 'inbox' || type === 'bin') {
+        if (!labelFilter && (type === 'inbox' || type === 'bin')) {
             setActionNotice(message);
             return;
         }
@@ -608,6 +621,10 @@ const ViewEmail = () => {
                         <MoveToLabelMenu
                             emailIds={getCurrentEmailSelectionIds()}
                             labels={labels}
+                            appliedLabels={appliedLabels}
+                            onRemove={(label) => removeLabel(label, getCurrentEmailSelectionIds())}
+                            disabled={removeLabelService.isLoading}
+                            buttonLabel="Labels"
                             onMoved={moveToLabel}
                             onMoveConfirmed={confirmMoveToLabel}
                             buttonSize="touch"
@@ -695,7 +712,9 @@ const ViewEmail = () => {
                             <button
                                 key={label}
                                 type="button"
-                                onClick={() => saveLabels(emailLabels.filter((item) => item !== label))}
+                                onClick={() => removeLabel(label, [primaryEmail._id])}
+                                disabled={removeLabelService.isLoading}
+                                aria-label={`Remove ${getLabelDisplayName(label, labelNameMap)}`}
                                 className="rounded-full bg-blue-50 dark:bg-blue-950 px-3 py-1 text-xs font-medium text-blue-700 dark:text-blue-300"
                             >
                                 {getLabelDisplayName(label, labelNameMap)} ×

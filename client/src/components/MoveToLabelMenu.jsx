@@ -12,6 +12,8 @@ const MoveToLabelMenu = ({
     selectionPayload = null,
     selectionCount,
     labels = [],
+    appliedLabels,
+    onRemove,
     onMoved,
     onMoveConfirmed,
     disabled = false,
@@ -21,6 +23,7 @@ const MoveToLabelMenu = ({
     iconSize = 22
 }) => {
     const [open, setOpen] = useState(false);
+    const [moving, setMoving] = useState(false);
     const [pendingRule, setPendingRule] = useState(null);
     const [ruleSaving, setRuleSaving] = useState(false);
     const [ruleMatchMode, setRuleMatchMode] = useState('from'); // from | domain
@@ -46,10 +49,11 @@ const MoveToLabelMenu = ({
     }, [open]);
 
     const moveToLabel = (labelSlug) => {
-        if (!hasSelection || !labelSlug) {
+        if (!hasSelection || !labelSlug || moving) {
             return;
         }
 
+        setMoving(true);
         setOpen(false);
 
         const payload = selectionPayload
@@ -57,6 +61,7 @@ const MoveToLabelMenu = ({
             : { ids: emailIds, label: labelSlug };
 
         moveToLabelService.call(payload, '', { silent: true }).then((result) => {
+            setMoving(false);
             const affectedCount = Number(result.data?.updated ?? selectedCount);
             if (result.error) {
                 if (onMoved) {
@@ -123,33 +128,63 @@ const MoveToLabelMenu = ({
 
     return (
         <>
-            {hasSelection && <div className="relative shrink-0" ref={menuRef}>
+            {hasSelection && <div
+                className="relative shrink-0"
+                ref={menuRef}
+                onKeyDown={(event) => {
+                    if (open && event.key === 'Escape') {
+                        event.stopPropagation();
+                        setOpen(false);
+                        menuRef.current?.querySelector('button')?.focus();
+                    }
+                }}
+            >
                 <IconButton
                     label={buttonLabel}
                     size={buttonSize}
                     className={buttonClassName}
                     disabled={disabled}
+                    aria-expanded={open}
                     onClick={() => setOpen((value) => !value)}
                 >
                     <MailshotIcon name="tag" size={iconSize} />
                 </IconButton>
 
                 {open && (
-                    <div className="fixed inset-x-3 z-20 mt-1 max-h-[min(50dvh,20rem)] overflow-y-auto rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 py-1 shadow-lg sm:absolute sm:left-0 sm:right-auto sm:top-full sm:min-w-[12rem]">
+                    <div
+                        role="group"
+                        aria-label={buttonLabel}
+                        className="fixed inset-x-3 z-20 mt-1 max-h-[min(50dvh,20rem)] overflow-y-auto rounded-md bg-white dark:bg-slate-900 py-1 shadow-lg sm:absolute sm:left-0 sm:right-auto sm:top-full sm:min-w-48"
+                    >
                         <p className="px-3 py-1.5 text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
                             {buttonLabel}
                         </p>
-                        {labels.map((label) => (
-                            <button
-                                key={label._id}
-                                type="button"
-                                onClick={() => moveToLabel(label.slug)}
-                                className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-950"
-                            >
-                                <span className="h-3.5 w-3.5 shrink-0 rounded-full shadow-sm" style={{ backgroundColor: label.color || '#64748b' }} />
-                                {getLabelDisplayName(label.slug, new Map([[label.slug, label.name]]))}
-                            </button>
-                        ))}
+                        {labels.map((label) => {
+                            const applied = appliedLabels?.get(label.slug) ?? false;
+                            const name = getLabelDisplayName(label.slug, new Map([[label.slug, label.name]]));
+                            return (
+                                <button
+                                    key={label._id}
+                                    type="button"
+                                    aria-disabled={disabled || moving}
+                                    aria-pressed={appliedLabels ? applied : undefined}
+                                    onClick={() => {
+                                        if (disabled || moving) return;
+                                        if (applied && onRemove) onRemove(label.slug);
+                                        else moveToLabel(label.slug);
+                                    }}
+                                    className={`flex min-h-11 w-full items-center gap-2 px-3 py-2 text-left text-sm text-slate-700 focus-visible:outline focus-visible:-outline-offset-2 focus-visible:outline-blue-500 aria-disabled:opacity-60 dark:text-slate-200 sm:min-h-9 ${applied ? 'bg-blue-50 hover:bg-blue-100 dark:bg-blue-950 dark:hover:bg-blue-900' : 'hover:bg-slate-50 dark:hover:bg-slate-950'}`}
+                                >
+                                    <span className="h-3.5 w-3.5 shrink-0 rounded-full shadow-sm" style={{ backgroundColor: label.color || '#64748b' }} />
+                                    <span className="flex-1 truncate" title={name}>{name}</span>
+                                    {applied && (
+                                        <span aria-hidden="true" className="shrink-0 font-semibold text-green-700 dark:text-green-300">
+                                            {applied === 'mixed' ? '−' : '✓'}
+                                        </span>
+                                    )}
+                                </button>
+                            );
+                        })}
                     </div>
                 )}
             </div>}

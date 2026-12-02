@@ -521,6 +521,16 @@ export const createMailboxRepository = ({ pool, deleteAttachmentFileFn = deleteA
             return Number(result.rowCount || 0);
         },
 
+        async removeLabel(ids, label) {
+            const result = await pool.query(
+                `UPDATE emails
+                 SET labels = labels - $1::text, updated_at = NOW()
+                 WHERE id = ANY($2) AND labels ? $1`,
+                [label, ids]
+            );
+            return Number(result.rowCount || 0);
+        },
+
         async deleteMany(ids = []) {
             if (!Array.isArray(ids) || ids.length === 0) {
                 return 0;

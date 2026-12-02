@@ -825,3 +825,22 @@ test('moving checked or matching messages to a label keeps each message’s exis
         ]);
     }
 });
+
+test('removing a label only updates the requested messages and label', async () => {
+    const ids = ['email-1', 'email-2'];
+    __setMailboxStoreForTests({
+        ready: true,
+        repository: {
+            removeLabel: async (selectedIds, slug) => {
+                assert.deepEqual(selectedIds, ids);
+                assert.equal(slug, 'finance');
+                return 1;
+            }
+        }
+    });
+
+    const response = createResponse();
+    await moveEmailsToLabel({ body: { ids, label: 'finance', remove: true } }, response);
+    assert.equal(response.state.statusCode, 200);
+    assert.deepEqual(response.state.payload, { label: 'finance', updated: 1 });
+});

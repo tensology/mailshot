@@ -421,6 +421,22 @@ test('updates label arrays as jsonb', async () => {
     assert.equal(calls[0].values[0], '["travel","ops"]');
 });
 
+test('removes a single label without updating mailbox flags or other labels', async () => {
+    const repository = createMailboxRepository({
+        pool: {
+            query: async (sql, values) => {
+                assert.match(sql, /SET labels = labels - \$1::text/);
+                assert.match(sql, /WHERE id = ANY\(\$2\) AND labels \? \$1/);
+                assert.doesNotMatch(sql, /in_inbox|archived|spam|bin/);
+                assert.deepEqual(values, ['finance', ['email-1', 'email-2']]);
+                return { rowCount: 1 };
+            }
+        }
+    });
+
+    assert.equal(await repository.removeLabel(['email-1', 'email-2'], 'finance'), 1);
+});
+
 test('deletes many emails by id', async () => {
     const calls = [];
     const deletedPaths = [];
