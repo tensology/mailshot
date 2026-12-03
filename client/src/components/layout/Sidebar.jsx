@@ -20,6 +20,9 @@ const navClass = ({ isActive }) => (
     }`
 );
 
+const MIN_MAILBOX_SHARE = 20;
+const MAX_MAILBOX_SHARE = 80;
+
 const Sidebar = ({ onSent }) => {
     const { type } = useParams();
     const [searchParams] = useSearchParams();
@@ -31,6 +34,9 @@ const Sidebar = ({ onSent }) => {
     const previousUnreadRef = useRef(0);
     const moreFolderActive = MORE_SIDEBAR.some((item) => item.name === type);
     const [showMore, setShowMore] = useState(moreFolderActive);
+    const [mailboxShare, setMailboxShare] = useState(50);
+    const splitRef = useRef(null);
+    const resizeStart = useRef(null);
 
     useEffect(() => {
         if (moreFolderActive) {
@@ -70,6 +76,43 @@ const Sidebar = ({ onSent }) => {
     const handleNavigate = () => {
         if (isMobile) {
             closeSidebar();
+        }
+    };
+
+    const resizeMailboxes = (share) => {
+        setMailboxShare(Math.min(MAX_MAILBOX_SHARE, Math.max(MIN_MAILBOX_SHARE, Math.round(share))));
+    };
+
+    const startResize = (event) => {
+        if (event.button !== 0 || !event.isPrimary) {
+            return;
+        }
+
+        const divider = event.currentTarget;
+        const availableHeight = splitRef.current.clientHeight - divider.offsetHeight;
+        if (availableHeight > 0) {
+            resizeStart.current = { y: event.clientY, mailboxShare, availableHeight };
+            divider.setPointerCapture(event.pointerId);
+        }
+    };
+
+    const moveDivider = (event) => {
+        const start = resizeStart.current;
+        if (start && event.currentTarget.hasPointerCapture(event.pointerId)) {
+            resizeMailboxes(start.mailboxShare + (event.clientY - start.y) / start.availableHeight * 100);
+        }
+    };
+
+    const resizeWithKeyboard = (event) => {
+        const shares = {
+            ArrowUp: mailboxShare - 5,
+            ArrowDown: mailboxShare + 5,
+            Home: MIN_MAILBOX_SHARE,
+            End: MAX_MAILBOX_SHARE,
+        };
+        if (Object.hasOwn(shares, event.key)) {
+            event.preventDefault();
+            resizeMailboxes(shares[event.key]);
         }
     };
 
@@ -115,7 +158,7 @@ const Sidebar = ({ onSent }) => {
                         : `${sidebarOpen ? 'w-64 shrink-0' : 'w-0 shrink-0 overflow-hidden border-r-0 pointer-events-none'}`
                 }`}
             >
-                <div className="min-w-[16rem] border-b border-slate-100 dark:border-slate-800 px-4 py-4 lg:pt-5">
+                <div className="min-w-[16rem] shrink-0 border-b border-slate-100 dark:border-slate-800 px-4 py-4 lg:pt-5">
                     <button
                         type="button"
                         onClick={handleCompose}
@@ -126,28 +169,55 @@ const Sidebar = ({ onSent }) => {
                     </button>
                 </div>
 
-                <nav className="scrollbar-thin min-h-0 min-w-[16rem] max-h-[70%] shrink-0 space-y-1 overflow-y-auto px-3 py-3">
-                    {PRIMARY_SIDEBAR.map(renderFolder)}
-                    <button
-                        type="button"
-                        aria-expanded={showMore}
-                        onClick={() => setShowMore((open) => !open)}
-                        className="flex w-full items-center gap-3 rounded-md px-3 py-2.5 text-sm font-medium text-slate-600 dark:text-slate-300 transition hover:bg-slate-100 dark:hover:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-inset focus:ring-blue-200 dark:focus:ring-blue-800"
-                    >
-                        <ChevronDown aria-hidden="true" className={`h-5 w-5 shrink-0 transition-transform ${showMore ? 'rotate-180' : ''}`} />
-                        <span>{showMore ? 'Hide' : 'Show more'}</span>
-                    </button>
-                    {showMore && MORE_SIDEBAR.map(renderFolder)}
-                </nav>
-
-                <div className="flex min-h-0 min-w-[16rem] flex-1 flex-col border-t border-slate-200 dark:border-slate-700">
+                <div
+                    ref={splitRef}
+                    className="grid min-h-0 min-w-[16rem] flex-1"
+                    style={{ gridTemplateRows: isMobile
+                        ? 'minmax(0, 1fr) 1px minmax(0, 1fr)'
+                        : `minmax(0, ${mailboxShare}fr) 24px minmax(0, ${100 - mailboxShare}fr)` }}
+                >
+                    <nav id="sidebar-mailboxes" aria-label="Mailboxes" className="scrollbar-thin min-h-0 space-y-1 overflow-y-auto overscroll-contain px-3 py-3">
+                        {PRIMARY_SIDEBAR.map(renderFolder)}
+                        <button
+                            type="button"
+                            aria-expanded={showMore}
+                            onClick={() => setShowMore((open) => !open)}
+                            className="flex w-full items-center gap-3 rounded-md px-3 py-2.5 text-sm font-medium text-slate-600 dark:text-slate-300 transition hover:bg-slate-100 dark:hover:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-inset focus:ring-blue-200 dark:focus:ring-blue-800"
+                        >
+                            <ChevronDown aria-hidden="true" className={`h-5 w-5 shrink-0 transition-transform ${showMore ? 'rotate-180' : ''}`} />
+                            <span>{showMore ? 'Hide' : 'Show more'}</span>
+                        </button>
+                        {showMore && MORE_SIDEBAR.map(renderFolder)}
+                    </nav>
+                    {isMobile ? (
+                        <div className="bg-slate-200 dark:bg-slate-700" />
+                    ) : (
+                        <div
+                            role="separator"
+                            aria-label="Resize mailboxes and labels"
+                            aria-orientation="horizontal"
+                            aria-controls="sidebar-mailboxes"
+                            aria-valuemin={MIN_MAILBOX_SHARE}
+                            aria-valuemax={MAX_MAILBOX_SHARE}
+                            aria-valuenow={mailboxShare}
+                            tabIndex={sidebarOpen ? 0 : -1}
+                            onPointerDown={startResize}
+                            onPointerMove={moveDivider}
+                            onLostPointerCapture={() => { resizeStart.current = null; }}
+                            onKeyDown={resizeWithKeyboard}
+                            className="relative flex touch-none select-none items-center justify-center cursor-row-resize focus-visible:-outline-offset-2"
+                        >
+                            <span aria-hidden="true" className="absolute inset-x-0 h-px bg-slate-200 dark:bg-slate-700" />
+                            <span aria-hidden="true" className="relative h-1 w-8 rounded-full bg-slate-500 dark:bg-slate-400" />
+                        </div>
+                    )}
                     <LabelSidebar
                         counts={counts.label_unread || {}}
                         onNavigate={handleNavigate}
                     />
-                    <div className="shrink-0 border-t border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2">
-                        <ContactSidebar onNavigate={handleNavigate} />
-                    </div>
+                </div>
+                <div className="min-w-[16rem] shrink-0 border-t border-slate-200 dark:border-slate-700 px-3">
+                    <ContactSidebar onNavigate={handleNavigate} />
                 </div>
 
                 <ComposeMail onSent={onSent} />
