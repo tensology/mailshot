@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/assets/mailshot-development-ai.png" alt="Mailshot category view with read summary controls" width="1100" />
+  <img src="docs/assets/mailshot-development-ai.png" alt="Mailshot inbox with sample messages, labels, and read-aloud controls" width="1100" />
 </p>
 
 <p align="center">
