@@ -51,7 +51,10 @@ const Login = () => {
                 </div>
 
                 {error && (
-                    <div className="mb-4 rounded-xl border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-950 px-3 py-2 text-sm text-red-700 dark:text-red-300">
+                    <div
+                        role="alert"
+                        className="mb-4 rounded-md border border-pink-200 dark:border-pink-800 bg-pink-50 dark:bg-pink-950/60 px-3 py-2 text-center text-sm text-pink-700 dark:text-pink-300"
+                    >
                         {error}
                     </div>
                 )}

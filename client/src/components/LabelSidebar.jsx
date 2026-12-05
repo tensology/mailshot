@@ -10,8 +10,8 @@ import Input from './ui/Input';
 import MailshotIcon from './ui/MailshotIcon';
 
 const labelNavClass = (isActive) => (
-    `flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-2 text-sm transition ${
-        isActive ? 'bg-blue-100 dark:bg-blue-900 font-medium text-blue-800 dark:text-blue-200' : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+    `flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-sm transition ${
+        isActive ? 'bg-blue-600 font-medium text-white' : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
     }`
 );
 
@@ -77,7 +77,9 @@ const LabelSidebar = ({ counts = {}, onNavigate }) => {
                                 <MailshotIcon name="tag" size={28} />
                                 <span className="min-w-0 flex-1 truncate">{label.name}</span>
                                 {unread > 0 && (
-                                    <span className="ml-auto rounded-full bg-blue-600 px-2 py-0.5 text-xs font-semibold text-white">
+                                    <span className={`ml-auto rounded-full px-2 py-0.5 text-xs font-semibold tabular-nums ${
+                                        activeLabel === label.slug ? 'bg-white/20 text-white' : 'bg-blue-600 text-white'
+                                    }`}>
                                         {unread}
                                     </span>
                                 )}

@@ -96,7 +96,7 @@ const Header = () => {
                         {accountMenuOpen && (
                             <div
                                 role="menu"
-                                className="absolute right-0 top-full z-50 mt-2 w-80 overflow-hidden rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-xl"
+                                className="absolute right-1 top-full z-50 mt-2 w-72 overflow-hidden rounded-lg bg-white dark:bg-slate-900 shadow-xl ring-1 ring-black/5 dark:ring-white/10"
                             >
                                 {hasMultipleAccounts && (
                                     <div className="border-b border-slate-100 dark:border-slate-800 px-2 py-2">
@@ -154,7 +154,7 @@ const Header = () => {
                                         type="button"
                                         role="menuitem"
                                         onClick={handleLogout}
-                                        className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-sm text-red-600 dark:text-red-300 transition hover:bg-red-50 dark:hover:bg-red-950"
+                                        className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm text-red-600 dark:text-red-300 transition hover:bg-red-50 dark:hover:bg-red-950"
                                     >
                                         <MailshotIcon name="logout" size={20} />
                                         Sign out

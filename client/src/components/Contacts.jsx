@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { Plus } from 'lucide-react';
 import useApi from '../hooks/useApi';
 import { API_URLS } from '../services/api.urls';
 import { routes } from '../routes/routes';
@@ -128,27 +129,23 @@ const Contacts = () => {
     }, [contacts, normalizedSearch]);
 
     return (
-        <div className="h-full overflow-y-auto bg-white dark:bg-slate-900 px-4 py-5 sm:px-6">
-            <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                <div>
-                    <h1 className="text-xl font-semibold text-slate-900 dark:text-slate-100">Contacts</h1>
-                    <p className="text-sm text-slate-500 dark:text-slate-400">Manage people you email often.</p>
+        <div className="h-full overflow-y-auto bg-white dark:bg-slate-900 px-4 py-4 sm:px-6">
+            <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <div className="relative w-full sm:max-w-md">
+                    <MailshotIcon name="search" size={20} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2" />
+                    <input
+                        type="search"
+                        aria-label="Search contacts"
+                        value={searchQuery}
+                        onChange={(event) => setSearchQuery(event.target.value)}
+                        placeholder="Search contacts"
+                        className="w-full rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 py-2 pl-9 pr-3 text-sm text-slate-900 dark:text-slate-100 outline-none ring-blue-500 transition focus:border-blue-500 focus:ring-2"
+                    />
                 </div>
-                <Button onClick={openCreateDialog}>
-                    <MailshotIcon name="plus" size={22} />
+                <Button onClick={openCreateDialog} className="shrink-0">
+                    <Plus aria-hidden="true" className="h-4 w-4" strokeWidth={2.25} />
                     Add contact
                 </Button>
-            </div>
-
-            <div className="relative mb-5 max-w-md">
-                <MailshotIcon name="search" size={22} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2" />
-                <input
-                    type="search"
-                    value={searchQuery}
-                    onChange={(event) => setSearchQuery(event.target.value)}
-                    placeholder="Search contacts"
-                    className="w-full rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 py-2.5 pl-10 pr-4 text-sm outline-none ring-blue-500 transition focus:border-blue-500 focus:ring-2"
-                />
             </div>
 
             {getContactsService.isLoading ? (
@@ -159,16 +156,16 @@ const Contacts = () => {
                 <>
                     <div className="hidden overflow-hidden rounded-md border border-slate-200 dark:border-slate-700 md:block">
                         <table className="min-w-full text-sm">
-                            <thead className="bg-slate-50 dark:bg-slate-950 text-left text-slate-600 dark:text-slate-300">
+                            <thead className="bg-slate-50 dark:bg-slate-950 text-left text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
                                 <tr>
-                                    <th className="px-4 py-3 font-medium">Name</th>
-                                    <th className="px-4 py-3 font-medium">Email</th>
-                                    <th className="px-4 py-3 font-medium">Phone</th>
-                                    <th className="px-4 py-3 font-medium">Company</th>
-                                    <th className="px-4 py-3 text-right font-medium">Actions</th>
+                                    <th scope="col" className="px-4 py-2.5">Name</th>
+                                    <th scope="col" className="px-4 py-2.5">Email</th>
+                                    <th scope="col" className="px-4 py-2.5">Phone</th>
+                                    <th scope="col" className="px-4 py-2.5">Company</th>
+                                    <th scope="col" className="px-4 py-2.5 text-right">Actions</th>
                                 </tr>
                             </thead>
-                            <tbody>
+                            <tbody className="text-slate-900 dark:text-slate-100">
                                 {visibleContacts.map((contact) => (
                                     <tr
                                         key={contact._id}
@@ -204,7 +201,10 @@ const Contacts = () => {
                                 {contacts.length > 0 && visibleContacts.length === 0 && (
                                     <tr>
                                         <td colSpan={5} className="px-4 py-10 text-center text-slate-500 dark:text-slate-400">
-                                            No contacts match your search.
+                                            <p>No contacts match your search.</p>
+                                            <Button variant="secondary" size="sm" className="mt-3" onClick={() => setSearchQuery('')}>
+                                                Clear search
+                                            </Button>
                                         </td>
                                     </tr>
                                 )}
