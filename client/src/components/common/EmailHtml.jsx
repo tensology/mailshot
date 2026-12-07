@@ -38,7 +38,7 @@ const EmailHtml = ({ html, originalHtml, title = 'Email message' }) => {
 
     return <iframe ref={frameRef} title={title} srcDoc={source} onLoad={resize}
         sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"
-        referrerPolicy="no-referrer" className="block w-full border-0 bg-white dark:bg-slate-900" />;
+        referrerPolicy="no-referrer" className="block w-full border-0 bg-transparent" />;
 };
 
 export default EmailHtml;

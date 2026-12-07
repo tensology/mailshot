@@ -1,11 +1,25 @@
-import { emptyProfilePic } from '../constants/constant';
 import { parseSenderEmail, parseSenderName } from '../utils/emailFormatter';
 import QuotedContent from './common/QuotedContent';
 import { getProfilePhoto } from '../utils/profilePhoto';
 
+const getInitials = (name, email) => {
+    const clean = String(name || '').replace(/["']/g, '').trim();
+    if (clean) {
+        const parts = clean.split(/\s+/).filter(Boolean);
+        if (parts.length >= 2) {
+            return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+        }
+        return clean.slice(0, 2).toUpperCase();
+    }
+    const local = String(email || '').split('@')[0] || '?';
+    return local.slice(0, 2).toUpperCase();
+};
+
 const ThreadMessage = ({ message, isLatest = false }) => {
     const senderName = parseSenderName(message.from);
     const senderEmail = parseSenderEmail(message.from);
+    const profilePhoto = getProfilePhoto(senderEmail);
+    const initials = getInitials(senderName, senderEmail);
     const isDraft = message.type === 'drafts';
     const frameClass = isDraft
         ? 'rounded-md border border-green-300 dark:border-green-600 bg-green-50 dark:bg-green-950 px-3 shadow-sm shadow-green-100/60'
@@ -16,11 +30,20 @@ const ThreadMessage = ({ message, isLatest = false }) => {
     return (
         <article className={`border-t py-5 first:border-t-0 ${frameClass}`}>
             <div className="mx-auto grid w-full max-w-full grid-cols-[2.5rem_minmax(0,1fr)] gap-x-3">
-                <img
-                    src={getProfilePhoto(senderEmail) || emptyProfilePic}
-                    alt=""
-                    className="mt-1 h-10 w-10 shrink-0 rounded-full bg-slate-100 dark:bg-slate-800 object-cover object-center"
-                />
+                {profilePhoto ? (
+                    <img
+                        src={profilePhoto}
+                        alt=""
+                        className="mt-1 h-10 w-10 shrink-0 rounded-full bg-slate-100 dark:bg-slate-800 object-cover object-center"
+                    />
+                ) : (
+                    <span
+                        aria-hidden="true"
+                        className="mt-1 flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-slate-200 dark:bg-slate-700 text-xs font-semibold tracking-wide text-slate-700 dark:text-slate-200"
+                    >
+                        {initials}
+                    </span>
+                )}
                 <div className="flex min-w-0 flex-col gap-1 sm:flex-row sm:items-start sm:justify-between">
                     <div className="min-w-0">
                         <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">

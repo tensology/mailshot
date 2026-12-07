@@ -3,7 +3,7 @@ export const applyEmailTheme = (doc, theme) => {
     if (!doc?.body) return;
     doc.getElementById('mailshot-frame-theme')?.remove();
     if (theme !== 'dark') return;
-    const rules = ['html { color-scheme: dark; background: #0f172a !important; color: #e2e8f0 !important; }'];
+    const rules = ['html { color-scheme: dark; background: transparent !important; color: #e2e8f0 !important; }'];
     const brightness = (value) => {
         const channels = value.match(/[\d.]+/g)?.map(Number);
         if (!channels || (channels.length === 4 && channels[3] === 0)) return null;

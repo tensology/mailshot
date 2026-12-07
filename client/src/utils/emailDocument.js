@@ -14,7 +14,7 @@ export const buildEmailDocument = (html, originalHtml = html) => {
     });
     const defaults = doc.createElement('style');
     defaults.textContent = `
-        html { min-height: 0; background: white; color: #1e293b; }
+        html { min-height: 0; background: transparent; color: #1e293b; }
         body { display: flow-root; margin: 0; font: 14px/1.6 Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; overflow-wrap: anywhere; }
         img { max-width: 100% !important; height: auto !important; }
         table { max-width: 100% !important; overflow-wrap: normal; }
