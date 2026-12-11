@@ -276,6 +276,7 @@ export const ReadSummaryProvider = ({ children }) => {
     const [voicesError, setVoicesError] = useState('');
     const panelRef = useRef(null);
     const playlistToggleRef = useRef(null);
+    const recordingDeleteTriggerRef = useRef(null);
     const menuRef = useRef(null);
     const dragRef = useRef(null);
     const changeQueue = useCallback((change) => {
@@ -567,13 +568,22 @@ export const ReadSummaryProvider = ({ children }) => {
     }, [contextMenu, dismissMenu]);
 
     const requestRecordingDeletion = (item) => {
-        if (hasSavedRecording(item)) setDeleteTarget(item);
+        if (!hasSavedRecording(item)) return;
+        recordingDeleteTriggerRef.current = document.activeElement;
+        setDeleteTarget(item);
     };
 
     useEffect(() => {
         if (!deleteDialogOpen) return undefined;
         window.addEventListener('keydown', consumeDeleteShortcut, true);
-        return () => window.removeEventListener('keydown', consumeDeleteShortcut, true);
+        return () => {
+            window.removeEventListener('keydown', consumeDeleteShortcut, true);
+            const trigger = recordingDeleteTriggerRef.current;
+            window.requestAnimationFrame(() => {
+                if (trigger?.isConnected) trigger.focus();
+                else playlistToggleRef.current?.focus();
+            });
+        };
     }, [deleteDialogOpen]);
 
     const deleteRecording = async () => {
@@ -589,7 +599,6 @@ export const ReadSummaryProvider = ({ children }) => {
             return;
         }
         removeRecording(item.emailId);
-        window.requestAnimationFrame(() => playlistToggleRef.current?.focus());
     };
 
     const onAudioError = useCallback((source) => {
