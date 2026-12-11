@@ -513,6 +513,60 @@ export const summarizeEmailWithSettings = async ({ settings, prompt, trace = {} 
         trace
     });
 };
+
+// Use the normal completion path for providers without this streaming contract.
+export async function* streamEmailSummary({ settings, prompt, trace, signal }) {
+    const { provider, apiKey } = resolveSummaryCredentials(settings);
+    if (provider !== 'openrouter' || !apiKey) {
+        yield await summarizeEmailWithSettings({ settings, prompt, trace });
+        return;
+    }
+
+    const model = resolveSummaryModel(settings);
+    const body = buildSummaryBody({ provider, model, prompt, expanded: true });
+    const response = await fetch(buildProviderUrl(provider, getProviderConfig(provider).chatPath), {
+        method: 'POST',
+        headers: { ...buildProviderHeaders(provider, apiKey), Accept: 'text/event-stream' },
+        body: JSON.stringify({ ...body, stream: true }),
+        signal
+    });
+    if (!response.ok || !response.headers.get('content-type')?.includes('text/event-stream')) {
+        await response.body?.cancel();
+        yield await summarizeEmailWithSettings({ settings, prompt, trace });
+        return;
+    }
+
+    const decoder = new TextDecoder();
+    let pending = '';
+    let finishReason = '';
+    let hasContent = false;
+    const started = Date.now();
+    for await (const chunk of response.body) {
+        pending += decoder.decode(chunk, { stream: true });
+        const lines = pending.split('\n');
+        pending = lines.pop();
+        for (const line of lines) {
+            if (!line.startsWith('data:')) continue;
+            const data = line.slice(5).trim();
+            if (data === '[DONE]') continue;
+            const event = JSON.parse(data);
+            if (event.error) throw new Error('The summary provider interrupted the stream.');
+            const choice = event.choices?.[0];
+            finishReason = choice?.finish_reason || finishReason;
+            if (choice?.delta?.content) {
+                hasContent = true;
+                yield choice.delta.content;
+            }
+        }
+    }
+    if (!hasContent || finishReason !== 'stop') {
+        throw new Error('The AI provider did not finish the streamed summary.');
+    }
+    logPipelineEvent('summary.provider.stream_complete', {
+        ...trace, provider, model, duration_ms: Date.now() - started
+    });
+}
+
 import {
     getErrorLogContext,
     logPipelineEvent

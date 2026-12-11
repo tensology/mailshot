@@ -2,11 +2,12 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import API from '../services/api';
 import { API_URLS } from '../services/api.urls';
 import { API_URL } from '../config/env';
-import { getAuthToken, useAuth } from './AuthContext';
+import { getActiveAccountId, getAuthToken, useAuth } from './AuthContext';
 import IconButton from '../components/ui/IconButton';
 import Toast from '../components/ui/Toast';
 import MailshotIcon from '../components/ui/MailshotIcon';
 import ReadAloudVoicePicker from '../components/ReadAloudVoicePicker';
+import { openReadAloudStream, supportsReadAloudStreaming } from '../utils/streamReadAloud';
 import {
     clampReadSummaryPosition,
     getDefaultReadSummaryPosition
@@ -18,36 +19,36 @@ const POLL_MS = 2500;
 const ReadSummaryContext = createContext(null);
 const PANEL_STORAGE_KEY = 'mailshot:read-summary-panel-position';
 
-const buildAudioRequestUrl = (job) => {
-    if (!job?.audio_url) {
+const buildAudioRequestUrl = (path) => {
+    if (!path) {
         return '';
     }
 
     const base = String(API_URL || '').replace(/\/$/, '');
-    const pathPart = String(job.audio_url).startsWith('/') ? job.audio_url : `/${job.audio_url}`;
+    const pathPart = path.startsWith('/') ? path : `/${path}`;
     return `${base}${pathPart}`;
 };
 
-const fetchAuthorizedAudioBlobUrl = async (job) => {
-    const url = buildAudioRequestUrl(job);
-    if (!url) {
-        return '';
-    }
-
+const fetchAuthorizedAudio = async (path, signal) => {
+    const url = buildAudioRequestUrl(path);
     const token = getAuthToken();
+    const account = getActiveAccountId();
     // The audio URL is stable per cache key, so bust caches when the clip is rebuilt.
     const bustedUrl = `${url}${url.includes('?') ? '&' : '?'}v=${Date.now()}`;
     const response = await fetch(bustedUrl, {
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
-        cache: 'no-store'
+        headers: {
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+            ...(account ? { 'X-Account-Id': account } : {})
+        },
+        cache: 'no-store',
+        signal
     });
 
     if (!response.ok) {
         throw new Error('Could not load read summary audio');
     }
 
-    const blob = await response.blob();
-    return URL.createObjectURL(blob);
+    return response;
 };
 
 const isJobPayload = (value) => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
@@ -108,9 +109,10 @@ const formatClock = (seconds) => {
 };
 
 const ReadSummaryPlayer = ({
-    job,
     audioUrl,
-    isPreparing,
+    streaming,
+    seekReady,
+    onAudioError,
     onClose,
     panelRef,
     position,
@@ -127,6 +129,7 @@ const ReadSummaryPlayer = ({
     const [current, setCurrent] = useState(0);
     const [duration, setDuration] = useState(0);
     const [rate, setRate] = useState(1);
+    const [buffering, setBuffering] = useState(true);
     const activeVoice = voices.find((voice) => voice.id === activeVoiceId) || null;
     const progress = duration > 0 ? Math.min(100, (current / duration) * 100) : 0;
 
@@ -162,17 +165,28 @@ const ReadSummaryPlayer = ({
     return (
         <ReadSummaryShell>
             <audio
-                ref={audioRef}
+                ref={node => {
+                    audioRef.current = node;
+                    if (node) node.disableRemotePlayback = true;
+                }}
                 src={audioUrl || undefined}
                 autoPlay={Boolean(audioUrl)}
+                preload="auto"
                 onTimeUpdate={(event) => setCurrent(event.currentTarget.currentTime)}
                 onLoadedMetadata={(event) => {
-                    setDuration(event.currentTarget.duration || 0);
                     event.currentTarget.playbackRate = rate;
                 }}
+                onDurationChange={(event) => {
+                    const next = event.currentTarget.duration;
+                    setDuration(Number.isFinite(next) ? next : 0);
+                }}
                 onPlay={() => setPlaying(true)}
+                onPlaying={() => setBuffering(false)}
+                onWaiting={() => setBuffering(true)}
+                onCanPlay={() => setBuffering(false)}
                 onPause={() => setPlaying(false)}
-                onEnded={() => setPlaying(false)}
+                onEnded={() => { setPlaying(false); setBuffering(false); }}
+                onError={onAudioError}
             />
 
             <div className="flex items-center gap-3">
@@ -180,7 +194,9 @@ const ReadSummaryPlayer = ({
 
                 <div className="min-w-0 flex-1">
                     <p className="truncate text-sm font-semibold">{activeVoice?.name || 'Read summary'}</p>
-                    <p className="truncate text-xs text-slate-400">{isPreparing ? 'Preparing…' : 'Fish Audio · read summary'}</p>
+                    <p className="truncate text-xs text-slate-400" role="status">
+                        {buffering ? 'Buffering audio…' : streaming ? 'Streaming summary' : 'Read summary'}
+                    </p>
                 </div>
 
                 <IconButton label="Close player" size="sm" onClick={onClose} className="shrink-0 self-start text-slate-300 hover:bg-slate-800">
@@ -209,14 +225,14 @@ const ReadSummaryPlayer = ({
                         step="0.1"
                         value={Math.min(current, duration || 0)}
                         onChange={seek}
-                        disabled={!audioUrl || !duration}
+                        disabled={!seekReady || !duration}
                         aria-label="Seek"
                         className="h-1.5 w-full cursor-pointer appearance-none rounded-full disabled:opacity-40"
                         style={{ background: `linear-gradient(to right, #ffffff ${progress}%, #334155 ${progress}%)` }}
                     />
                     <div className="mt-1 flex items-center justify-between text-[11px] tabular-nums text-slate-400">
                         <span>{formatClock(current)}</span>
-                        <span>{formatClock(duration)}</span>
+                        <span>{seekReady ? formatClock(duration) : '—'}</span>
                     </div>
                 </div>
 
@@ -231,8 +247,6 @@ const ReadSummaryPlayer = ({
                     ))}
                 </select>
             </div>
-
-            {!audioUrl && <p className="mt-2 text-xs text-amber-400">Audio file is not available yet.</p>}
 
         </ReadSummaryShell>
     );
@@ -254,10 +268,11 @@ const ReadSummaryPreparing = ({ message = 'Preparing read summary', summary = ''
 );
 
 export const ReadSummaryProvider = ({ children }) => {
-    const { isAuthenticated } = useAuth();
+    const { isAuthenticated, activeAccountId } = useAuth();
     const [enabled, setEnabled] = useState(false);
     const [playerJob, setPlayerJob] = useState(null);
     const [audioUrl, setAudioUrl] = useState('');
+    const [seekReady, setSeekReady] = useState(false);
     const [pendingEmailId, setPendingEmailId] = useState('');
     const [pendingJobId, setPendingJobId] = useState('');
     const [preparingMessage, setPreparingMessage] = useState('Preparing read summary');
@@ -273,6 +288,7 @@ export const ReadSummaryProvider = ({ children }) => {
     const voicesLoadedRef = useRef(false);
     const dragRef = useRef(null);
     const pendingJobIdRef = useRef('');
+    const playbackRequest = useRef(0);
     const pollTimerRef = useRef(null);
     const [panelPosition, setPanelPosition] = useState(() => (
         readStoredPanelPosition() || getDefaultReadSummaryPosition({
@@ -391,23 +407,23 @@ export const ReadSummaryProvider = ({ children }) => {
 
     useEffect(() => () => clearPollTimer(), [clearPollTimer]);
 
-    const handleError = useCallback((message) => {
+    const clearPreparing = useCallback(() => {
         setPendingEmailId('');
         setPendingJobId('');
         setPreparingMessage('Preparing read summary');
         setPreparingSummary('');
         pendingJobIdRef.current = '';
-        setToast({ open: true, message: message || 'Could not prepare read summary', severity: 'error' });
     }, []);
+
+    const handleError = useCallback((message) => {
+        clearPreparing();
+        setToast({ open: true, message: message || 'Could not prepare read summary', severity: 'error' });
+    }, [clearPreparing]);
 
     const applyReadyJob = useCallback((job) => {
         setPlayerJob(job);
-        setPendingEmailId('');
-        setPendingJobId('');
-        setPreparingMessage('Preparing read summary');
-        setPreparingSummary('');
-        pendingJobIdRef.current = '';
-    }, []);
+        clearPreparing();
+    }, [clearPreparing]);
 
     const pollJob = useCallback(async (jobId) => {
         const result = await requestApi(API_URLS.getReadAloudJob, {}, jobId);
@@ -445,16 +461,16 @@ export const ReadSummaryProvider = ({ children }) => {
         }
 
         clearPollTimer();
+        const requestId = ++playbackRequest.current;
+        clearPreparing();
         setPlayerEmailId(emailId);
-        if (options.force) {
-            // Drop the current clip so the stale audio can't keep playing during the rebuild.
-            setPlayerJob(null);
-        }
+        setPlayerJob(null);
         setPreparingMessage(options.audioReady ? 'Loading audio…' : 'Preparing read summary');
         setPreparingSummary(options.summaryPreview || '');
         setPendingEmailId(emailId);
 
         const result = await requestApi(API_URLS.startReadAloud, { force: Boolean(options.force) }, emailId);
+        if (requestId !== playbackRequest.current) return { error: '' };
         if (!isJobPayload(result.data)) {
             const message = result.error || 'Could not prepare read summary';
             handleError(message);
@@ -483,11 +499,15 @@ export const ReadSummaryProvider = ({ children }) => {
 
         pendingJobIdRef.current = result.data.job_id;
         setPendingJobId(result.data.job_id);
+        if (result.data.stream_url && supportsReadAloudStreaming()) {
+            setPlayerJob(result.data);
+            return { data: result.data, error: '' };
+        }
         pollTimerRef.current = window.setTimeout(() => {
             pollJob(result.data.job_id);
         }, POLL_MS);
         return { data: result.data, error: '' };
-    }, [applyReadyJob, clearPollTimer, handleError, pollJob]);
+    }, [applyReadyJob, clearPollTimer, clearPreparing, handleError, pollJob]);
 
     const loadVoices = useCallback(async () => {
         setVoicesLoading(true);
@@ -526,8 +546,13 @@ export const ReadSummaryProvider = ({ children }) => {
     }, [isAuthenticated, loadVoices]);
 
     const closePlayer = useCallback(() => {
+        playbackRequest.current += 1;
+        clearPollTimer();
+        clearPreparing();
         setPlayerJob(null);
-    }, []);
+    }, [clearPollTimer, clearPreparing]);
+
+    useEffect(closePlayer, [activeAccountId, closePlayer, isAuthenticated]);
 
     const openReadSummaryMenu = useCallback((event, emailId) => {
         if (!emailId) {
@@ -559,37 +584,46 @@ export const ReadSummaryProvider = ({ children }) => {
         };
     }, [contextMenu.open]);
 
+    const onAudioError = useCallback(() => {
+        closePlayer();
+        handleError('Could not play read summary audio. Try opening it again.');
+    }, [closePlayer, handleError]);
+
     useEffect(() => {
-        let cancelled = false;
-        const createdUrls = [];
+        setAudioUrl('');
+        setSeekReady(false);
+        if (!playerJob) return undefined;
 
-        if (playerJob?.status !== 'ready' || !playerJob?.audio_url) {
-            setAudioUrl('');
-            return undefined;
-        }
-
-        fetchAuthorizedAudioBlobUrl(playerJob)
-            .then((url) => {
-                if (cancelled) {
-                    URL.revokeObjectURL(url);
-                    return;
-                }
-                createdUrls.push(url);
+        const abort = new AbortController();
+        let url = '';
+        const load = async () => {
+            if (playerJob.stream_url) {
+                const stream = openReadAloudStream(
+                    () => fetchAuthorizedAudio(playerJob.stream_url, abort.signal),
+                    abort.signal
+                );
+                url = stream.url;
                 setAudioUrl(url);
-            })
-            .catch((error) => {
-                if (!cancelled) {
-                    handleError(error?.message || 'Could not load read summary audio');
-                    setPlayerJob(null);
-                }
-            });
-
-        return () => {
-            cancelled = true;
-            createdUrls.forEach((url) => URL.revokeObjectURL(url));
-            setAudioUrl('');
+                await stream.finished;
+            } else {
+                const response = await fetchAuthorizedAudio(playerJob.audio_url, abort.signal);
+                const blob = await response.blob();
+                if (abort.signal.aborted) return;
+                url = URL.createObjectURL(blob);
+                setAudioUrl(url);
+            }
+            if (abort.signal.aborted) return;
+            setSeekReady(true);
+            clearPreparing();
         };
-    }, [handleError, playerJob]);
+        load().catch(() => {
+            if (!abort.signal.aborted) onAudioError();
+        });
+        return () => {
+            abort.abort();
+            if (url) URL.revokeObjectURL(url);
+        };
+    }, [clearPreparing, onAudioError, playerJob]);
 
     const value = useMemo(() => ({
         enabled,
@@ -604,11 +638,13 @@ export const ReadSummaryProvider = ({ children }) => {
     return (
         <ReadSummaryContext.Provider value={value}>
             {children}
-            {playerJob?.status === 'ready' && (
+            {playerJob && (
                 <ReadSummaryPlayer
-                    job={playerJob}
+                    key={playerJob.job_id}
                     audioUrl={audioUrl}
-                    isPreparing={Boolean(pendingJobId || pendingEmailId)}
+                    streaming={Boolean(playerJob.stream_url && !seekReady)}
+                    seekReady={seekReady}
+                    onAudioError={onAudioError}
                     onClose={closePlayer}
                     panelRef={panelRef}
                     position={panelPosition}

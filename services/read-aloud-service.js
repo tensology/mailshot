@@ -4,10 +4,12 @@ import fs from 'fs';
 import path from 'path';
 import { promisify } from 'util';
 import { fileURLToPath } from 'url';
-import { summarizeEmailWithSettings, summaryModelKey } from './ai-provider.js';
+import { streamEmailSummary, summarizeEmailWithSettings, summaryModelKey } from './ai-provider.js';
 import { buildSummaryPrompt, getStoredEmailSummary, safePersistEmailReadAloudFields } from './email-summary-service.js';
 import { getSettings } from './settings-store.js';
 import { hasSummaryProviderConfigured } from './ai-provider.js';
+import { getActiveAccountId } from './account-context.js';
+import { followReadAloudFile, renderFishAudioStream, speechSegments } from './read-aloud-stream.js';
 import {
     getEmailLogContext,
     getErrorLogContext,
@@ -20,6 +22,7 @@ const __dirname = path.dirname(__filename);
 const STORAGE_DIR = path.resolve(__dirname, '../storage/tts');
 const CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const AUDIO_EXTENSION = 'ogg';
+const STREAM_EXTENSION = 'mp4';
 const MODEL_ID = process.env.KOKORO_MODEL_ID || 'onnx-community/Kokoro-82M-v1.0-ONNX';
 const KOKORO_DTYPE = process.env.KOKORO_DTYPE || 'q8';
 const KOKORO_DEVICE = process.env.KOKORO_DEVICE || 'cpu';
@@ -95,8 +98,9 @@ const synthesizeFishAudio = async ({ text, config }) => {
     return buffer;
 };
 
-const getCacheKey = (email, settings) => hashValue(JSON.stringify({
+const getCacheKey = (email, settings, { legacy = false } = {}) => hashValue(JSON.stringify({
     version: TTS_RENDER_VERSION,
+    ...(!legacy && isFishAudioEnabled(settings) && getActiveAccountId() ? { account: getActiveAccountId() } : {}),
     id: String(email._id || ''),
     subject: email.subject || '',
     body: email.body || email.body_html || '',
@@ -176,18 +180,28 @@ const getJobSnapshot = (job) => ({
     status: job.status,
     summary: job.summary || '',
     audio_url: job.status === 'ready' ? `/read-aloud/audio/${job.filename}` : '',
+    ...(job.streamPath && job.status !== 'ready' && job.status !== 'error'
+        ? { stream_url: `/read-aloud/${job.job_id}/stream` }
+        : {}),
     error: job.error || ''
 });
 
+const findCachedAudio = (cacheKey) => {
+    if (!/^[a-f0-9]{32}$/.test(cacheKey)) return null;
+    return [STREAM_EXTENSION, AUDIO_EXTENSION]
+        .map(extension => path.join(STORAGE_DIR, `${cacheKey}.${extension}`))
+        .find(filePath => fs.existsSync(filePath));
+};
+
 const getCachedJob = (cacheKey) => {
-    const filename = `${cacheKey}.${AUDIO_EXTENSION}`;
-    const filePath = path.join(STORAGE_DIR, filename);
+    const filePath = findCachedAudio(cacheKey);
     const metaPath = path.join(STORAGE_DIR, `${cacheKey}.json`);
 
-    if (!fs.existsSync(filePath) || !fs.existsSync(metaPath)) {
+    if (!filePath || !fs.existsSync(metaPath)) {
         return null;
     }
 
+    const filename = path.basename(filePath);
     const stat = fs.statSync(filePath);
     if (Date.now() - stat.mtimeMs > CACHE_TTL_MS) {
         return null;
@@ -195,16 +209,18 @@ const getCachedJob = (cacheKey) => {
 
     try {
         const meta = JSON.parse(fs.readFileSync(metaPath, 'utf8'));
-        if (meta.render_version !== TTS_RENDER_VERSION) {
+        if (meta.render_version !== TTS_RENDER_VERSION || (filename.endsWith('.mp4') && meta.account_id !== getActiveAccountId())) {
             return null;
         }
         return {
             job_id: cacheKey,
             status: 'ready',
             filename,
+            ...(meta.account_id ? { accountId: meta.account_id } : {}),
             summary: meta.summary || ''
         };
     } catch {
+        if (filename.endsWith('.mp4')) return null;
         return {
             job_id: cacheKey,
             status: 'ready',
@@ -249,14 +265,20 @@ const getKokoroModel = async () => {
 
 const JOB_STALE_MS = 10 * 60 * 1000;
 
-const createJob = (cacheKey) => {
-    const filename = `${cacheKey}.${AUDIO_EXTENSION}`;
+const createJob = (cacheKey, settings) => {
+    const accountId = getActiveAccountId();
+    const live = Boolean(accountId && isFishAudioEnabled(settings));
+    const filename = `${cacheKey}.${live ? STREAM_EXTENSION : AUDIO_EXTENSION}`;
     return {
         job_id: cacheKey,
         status: 'queued',
         filename,
         filePath: path.join(STORAGE_DIR, filename),
         metaPath: path.join(STORAGE_DIR, `${cacheKey}.json`),
+        ...(live ? {
+            accountId,
+            streamPath: path.join(fs.mkdtempSync(path.join(STORAGE_DIR, `${cacheKey}-`)), filename)
+        } : {}),
         summary: '',
         error: '',
         started_at: Date.now()
@@ -455,11 +477,44 @@ const processJob = async (job, email, settings, summaryText = '', options = {}) 
         // (stale/truncated) or when the caller asked for a rebuild.
         const storedSummary = summaryText
             || (force || storedModel !== modelKey ? '' : getStoredEmailSummary(email));
-        const summary = storedSummary || await summarizeEmailWithSettings({
+        const summaryRequest = {
             settings,
             prompt: buildSummaryPrompt(email),
             trace: getEmailLogContext(email)
-        });
+        };
+        let summary = storedSummary;
+        if (job.streamPath) {
+            const collectSummary = async function* (signal) {
+                for await (const delta of streamEmailSummary({ ...summaryRequest, signal })) {
+                    summary += delta;
+                    yield delta;
+                }
+            };
+            const liveStartedAt = Date.now();
+            await renderFishAudioStream({
+                output: job.streamPath,
+                getSegments: signal => storedSummary
+                    ? splitSummaryForTts(storedSummary, FISHAUDIO_CHUNK_MAX_CHARS)
+                    : speechSegments(collectSummary(signal), splitSummaryForTts, FISHAUDIO_CHUNK_MAX_CHARS),
+                config: getFishAudioConfig(settings),
+                ffmpeg: FFMPEG_PATH
+            });
+            summary = summary.trim();
+            if (!summary || jobs.get(job.job_id) !== job) throw new Error('Read-aloud audio is no longer current.');
+            fs.writeFileSync(job.metaPath, JSON.stringify({
+                summary,
+                email_id: String(email?._id || ''),
+                account_id: job.accountId,
+                render_version: TTS_RENDER_VERSION,
+                created_at: new Date().toISOString()
+            }));
+            fs.renameSync(job.streamPath, job.filePath);
+            logPipelineEvent('tts.audio.stream_ready', {
+                ...logContext, duration_ms: Date.now() - liveStartedAt
+            });
+        } else if (!summary) {
+            summary = await summarizeEmailWithSettings(summaryRequest);
+        }
 
         if (!storedSummary && email?._id) {
             await safePersistEmailReadAloudFields(email, {
@@ -471,7 +526,7 @@ const processJob = async (job, email, settings, summaryText = '', options = {}) 
         }
 
         job.summary = summary;
-        await generateAudioForSummary(job, summary, email, settings);
+        if (!job.streamPath) await generateAudioForSummary(job, summary, email, settings);
         job.status = 'ready';
         logPipelineEvent('tts.job.ready', {
             ...logContext,
@@ -489,6 +544,8 @@ const processJob = async (job, email, settings, summaryText = '', options = {}) 
             error: getErrorLogContext(error)
         }, 'error');
         throw error;
+    } finally {
+        if (job.streamPath) fs.rmSync(path.dirname(job.streamPath), { recursive: true, force: true });
     }
 };
 
@@ -499,11 +556,11 @@ export const prefetchReadAloudAudioAwait = async (email, settings, summaryText =
 
     ensureStorageDir();
     const cacheKey = getCacheKey(email, settings);
-    const cached = getCachedJob(cacheKey);
+    const cached = getCachedJob(cacheKey) || getCachedJob(getCacheKey(email, settings, { legacy: true }));
     if (cached) {
-        jobs.set(cacheKey, cached);
+        jobs.set(cached.job_id, cached);
         if (email?._id) {
-            rememberEmailCache(email._id, cacheKey, cached.summary || summaryText);
+            rememberEmailCache(email._id, cached.job_id, cached.summary || summaryText);
         }
         logPipelineEvent('tts.prefetch.cache_hit', {
             ...getEmailLogContext(email),
@@ -521,14 +578,16 @@ export const prefetchReadAloudAudioAwait = async (email, settings, summaryText =
         return getJobSnapshot(existing);
     }
 
-    const job = createJob(cacheKey);
+    if (existing?.processing && !isJobStale(existing)) return existing.processing;
+    const job = createJob(cacheKey, settings);
     jobs.set(cacheKey, job);
     logPipelineEvent('tts.prefetch.queued', {
         ...getEmailLogContext(email),
         job_id: cacheKey,
         synchronous: true
     });
-    return processJob(job, email, settings, summaryText);
+    job.processing = processJob(job, email, settings, summaryText);
+    return job.processing;
 };
 
 export const prefetchReadAloudAudio = (email, settings, summaryText = '') => {
@@ -538,11 +597,11 @@ export const prefetchReadAloudAudio = (email, settings, summaryText = '') => {
 
     ensureStorageDir();
     const cacheKey = getCacheKey(email, settings);
-    const cached = getCachedJob(cacheKey);
+    const cached = getCachedJob(cacheKey) || getCachedJob(getCacheKey(email, settings, { legacy: true }));
     if (cached) {
-        jobs.set(cacheKey, cached);
+        jobs.set(cached.job_id, cached);
         if (email?._id) {
-            rememberEmailCache(email._id, cacheKey, cached.summary || summaryText);
+            rememberEmailCache(email._id, cached.job_id, cached.summary || summaryText);
         }
         logPipelineEvent('tts.prefetch.cache_hit', {
             ...getEmailLogContext(email),
@@ -561,14 +620,15 @@ export const prefetchReadAloudAudio = (email, settings, summaryText = '') => {
         return getJobSnapshot(existing);
     }
 
-    const job = createJob(cacheKey);
+    const job = createJob(cacheKey, settings);
     jobs.set(cacheKey, job);
     logPipelineEvent('tts.prefetch.queued', {
         ...getEmailLogContext(email),
         job_id: cacheKey,
         synchronous: false
     });
-    processJob(job, email, settings, summaryText).catch(() => {});
+    job.processing = processJob(job, email, settings, summaryText);
+    job.processing.catch(() => {});
     return getJobSnapshot(job);
 };
 
@@ -588,6 +648,10 @@ export const startReadAloudJob = async (email, options = {}) => {
 
     const emailId = String(email?._id || '');
     const cacheKey = getCacheKey(email, settings);
+    const existingJob = jobs.get(cacheKey);
+    if (force && existingJob?.streamPath && existingJob.status === 'processing' && !isJobStale(existingJob)) {
+        return getJobSnapshot(existingJob);
+    }
 
     // Rebuild: drop the cached audio + summary for this email and start fresh.
     if (force && emailId) {
@@ -608,7 +672,7 @@ export const startReadAloudJob = async (email, options = {}) => {
 
     // The email index can point at an older render (different voice/model); only
     // trust it when it matches the cache key for the voice selected right now.
-    let cached = force ? null : getCachedJob(cacheKey);
+    let cached = force ? null : getCachedJob(cacheKey) || getCachedJob(getCacheKey(email, settings, { legacy: true }));
     if (!cached && !force && emailId) {
         const indexed = getCachedJobForEmailId(emailId);
         if (indexed && indexed.job_id === cacheKey) {
@@ -655,7 +719,7 @@ export const startReadAloudJob = async (email, options = {}) => {
         }, 'warn');
     }
 
-    const job = createJob(cacheKey);
+    const job = createJob(cacheKey, settings);
     if (storedSummary) {
         job.summary = storedSummary;
     }
@@ -666,7 +730,8 @@ export const startReadAloudJob = async (email, options = {}) => {
         job_id: cacheKey,
         has_stored_summary: Boolean(storedSummary)
     });
-    processJob(job, email, settings, storedSummary || '', { force }).catch(() => {});
+    job.processing = processJob(job, email, settings, storedSummary || '', { force });
+    job.processing.catch(() => {});
     return getJobSnapshot(job);
 };
 
@@ -674,7 +739,7 @@ export const getReadAloudJob = (jobId) => {
     ensureStorageDir();
     const id = String(jobId || '');
     const job = jobs.get(id) || getCachedJob(id);
-    if (!job) {
+    if (!job || (job.accountId && job.accountId !== getActiveAccountId())) {
         return null;
     }
     jobs.set(id, job);
@@ -683,14 +748,23 @@ export const getReadAloudJob = (jobId) => {
 
 export const getReadAloudAudioPath = (filename) => {
     const safeName = path.basename(String(filename || ''));
-    if (!/^[a-f0-9]{32}\.ogg$/.test(safeName)) {
+    if (!/^[a-f0-9]{32}\.(ogg|mp4)$/.test(safeName)) {
         return null;
     }
+    if (safeName.endsWith('.mp4') && getCachedJob(safeName.slice(0, -4))?.filename !== safeName) return null;
     const filePath = path.join(STORAGE_DIR, safeName);
     if (!fs.existsSync(filePath)) {
         return null;
     }
     return filePath;
+};
+
+export const getReadAloudStream = (jobId, signal) => {
+    const job = jobs.get(jobId);
+    if (job?.streamPath && job.accountId === getActiveAccountId()) return followReadAloudFile(job, signal);
+    const cached = getCachedJob(jobId);
+    if (!cached?.filename.endsWith('.mp4')) return null;
+    return followReadAloudFile({ status: 'ready', filePath: path.join(STORAGE_DIR, cached.filename) }, signal);
 };
 
 const deleteCacheFiles = (cacheKey, deleted = null) => {
@@ -700,6 +774,7 @@ const deleteCacheFiles = (cacheKey, deleted = null) => {
 
     const files = [
         path.join(STORAGE_DIR, `${cacheKey}.${AUDIO_EXTENSION}`),
+        path.join(STORAGE_DIR, `${cacheKey}.${STREAM_EXTENSION}`),
         path.join(STORAGE_DIR, `${cacheKey}.json`),
         path.join(STORAGE_DIR, `${cacheKey}.wav`)
     ];
@@ -795,8 +870,7 @@ export const cleanupReadAloudAudio = () => {
         const indexPath = path.join(STORAGE_DIR, file);
         try {
             const index = JSON.parse(fs.readFileSync(indexPath, 'utf8'));
-            const audioPath = path.join(STORAGE_DIR, `${index.cache_key}.${AUDIO_EXTENSION}`);
-            if (!fs.existsSync(audioPath)) {
+            if (!findCachedAudio(index.cache_key)) {
                 fs.rmSync(indexPath, { force: true });
                 removedFiles += 1;
             }

@@ -74,6 +74,7 @@ import {
 } from '../controller/settings-controller.js';
 
 import { requireAuth, requireAccountContext } from '../middleware/auth.js';
+import { serveReadAloudStream } from '../controller/read-aloud-stream-controller.js';
 import {
     getDevSettings,
     updateDevSettings,
@@ -124,6 +125,7 @@ routes.get('/email/:id/attachments.zip', downloadAllAttachments);
 routes.get('/email/:id/attachments/:attachmentId', downloadAttachment);
 routes.post('/email/:id/read-aloud', startEmailReadAloud);
 routes.get('/read-aloud/audio/:filename', streamReadAloudAudio);
+routes.get('/read-aloud/:jobId/stream', requireAccountContext, serveReadAloudStream);
 routes.get('/read-aloud/:jobId', getEmailReadAloudJob);
 routes.post('/emails/summarize-all', startSummarizeAllEmails);
 routes.get('/emails/summarize-all/status', getSummarizeAllStatus);

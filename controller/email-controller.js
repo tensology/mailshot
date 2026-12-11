@@ -1040,7 +1040,7 @@ export const streamReadAloudAudio = async (request, response) => {
         return response.status(404).json('Audio not found');
     }
 
-    response.setHeader('Content-Type', 'audio/ogg');
+    response.setHeader('Content-Type', audioPath.endsWith('.mp4') ? 'audio/mp4' : 'audio/ogg');
     // Rebuilds rewrite the same cache key, so never let the browser reuse a stale clip.
     response.setHeader('Cache-Control', 'private, no-store, max-age=0');
     return response.sendFile(audioPath);
