@@ -573,6 +573,26 @@ export const ReadSummaryProvider = ({ children }) => {
         setDeleteTarget(item);
     };
 
+    const handlePlaylistRowKey = (event, item) => {
+        if (consumeDeleteShortcut(event)) {
+            if (!event.repeat) requestRecordingDeletion(item);
+            return;
+        }
+        if (event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
+
+        const row = event.currentTarget;
+        if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+            event.preventDefault();
+            event.stopPropagation();
+            const next = event.key === 'ArrowUp' ? row.previousElementSibling : row.nextElementSibling;
+            next?.focus();
+        } else if (event.key === 'Enter' && event.target === row) {
+            event.preventDefault();
+            event.stopPropagation();
+            if (!event.repeat) playRecording(item);
+        }
+    };
+
     useEffect(() => {
         if (!deleteDialogOpen) return undefined;
         window.addEventListener('keydown', consumeDeleteShortcut, true);
@@ -733,12 +753,12 @@ export const ReadSummaryProvider = ({ children }) => {
                         {queue.items.length === 0 && <li className="px-4 py-3 text-sm text-slate-300">Click an email’s headphones to add it.</li>}
                         {queue.items.map(item => (
                             <li key={item.emailId} tabIndex={0} aria-current={item.emailId === queue.activeId ? 'true' : undefined}
-                                aria-keyshortcuts={hasSavedRecording(item) ? 'Delete Backspace' : undefined}
+                                aria-keyshortcuts={hasSavedRecording(item)
+                                    ? 'ArrowUp ArrowDown Enter Delete Backspace'
+                                    : 'ArrowUp ArrowDown Enter'}
                                 className={'flex items-center gap-1 px-2 focus-visible:outline focus-visible:-outline-offset-2 focus-visible:outline-blue-300 ' + (item.emailId === queue.activeId ? 'bg-blue-950/70' : 'hover:bg-slate-900')}
                                 onClick={event => { if (!event.target.closest('button')) event.currentTarget.focus(); }}
-                                onKeyDown={event => {
-                                    if (consumeDeleteShortcut(event) && !event.repeat) requestRecordingDeletion(item);
-                                }}
+                                onKeyDown={event => handlePlaylistRowKey(event, item)}
                                 onContextMenu={event => openReadSummaryMenu(event, item.emailId, item.subject)}>
                                 <button type="button" className={playerButton} aria-label={(item.status === 'error' ? 'Retry ' : 'Play ') + item.subject}
                                     onClick={() => playRecording(item)}>
