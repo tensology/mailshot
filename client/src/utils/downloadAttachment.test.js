@@ -109,7 +109,9 @@ test('loads safe previews through the authenticated request and rejects unsafe b
         urlObject
     });
 
-    assert.deepEqual(safe, { data: 'blob:safe-preview', error: null });
+    assert.equal(safe.data, 'blob:safe-preview');
+    assert.equal(safe.error, null);
+    assert.equal(await safe.blob.text(), 'pdf');
     assert.match(unsafe.error, /cannot be previewed safely/i);
     assert.deepEqual(created, ['application/pdf']);
 });

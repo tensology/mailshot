@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import Button from './Button';
 import IconButton from './IconButton';
 import MailshotIcon from './MailshotIcon';
+import { useModalKeyboard } from '../../utils/useModalKeyboard';
 
 const Dialog = ({
     open,
@@ -16,8 +17,7 @@ const Dialog = ({
     const bodyRef = useRef(null);
     const dialogRef = useRef(null);
     const titleId = useId();
-    const onCloseRef = useRef(onClose);
-    onCloseRef.current = onClose;
+    useModalKeyboard(open, onClose);
 
     useLayoutEffect(() => {
         if (!open) {
@@ -39,9 +39,6 @@ const Dialog = ({
         const focusable = () => [...(dialogRef.current?.querySelectorAll('button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href], [tabindex="0"], [contenteditable="true"]') || [])].filter((element) => element.getClientRects().length);
         focusable()[0]?.focus();
         const onKeyDown = (event) => {
-            if (event.key === 'Escape') {
-                onCloseRef.current();
-            }
             if (event.key === 'Tab') {
                 const items = focusable();
                 const first = items[0];
@@ -56,10 +53,8 @@ const Dialog = ({
             }
         };
 
-        document.body.style.overflow = 'hidden';
         window.addEventListener('keydown', onKeyDown);
         return () => {
-            document.body.style.overflow = '';
             window.removeEventListener('keydown', onKeyDown);
             previousFocus?.focus();
         };

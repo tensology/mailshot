@@ -75,5 +75,5 @@ export const loadAttachmentPreview = async ({ call, path, urlObject = URL }) => 
         return { data: null, error: 'This file type cannot be previewed safely' };
     }
 
-    return { data: urlObject.createObjectURL(result.data), error: null };
+    return { data: urlObject.createObjectURL(result.data), blob: result.data, error: null };
 };

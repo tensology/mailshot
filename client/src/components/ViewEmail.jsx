@@ -486,6 +486,7 @@ const ViewEmail = () => {
                                 kind,
                                 title: filename,
                                 url: result.data,
+                                blob: result.blob,
                                 objectUrl: result.data
                             });
                         };

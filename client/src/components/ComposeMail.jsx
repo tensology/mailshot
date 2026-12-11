@@ -881,7 +881,7 @@ const ComposeWindow = ({ item, minimizedCount, minimizedIndex, onSent }) => {
             setSnackbar({ open: true, message: result.error, severity: 'error' });
             return;
         }
-        setPreviewItem({ kind, title: filename, url: result.data, objectUrl: result.data });
+        setPreviewItem({ kind, title: filename, url: result.data, blob: result.blob, objectUrl: result.data });
     };
 
     const viewNewAttachment = (file) => {
@@ -892,7 +892,7 @@ const ComposeWindow = ({ item, minimizedCount, minimizedIndex, onSent }) => {
             return;
         }
         const url = URL.createObjectURL(file);
-        setPreviewItem({ kind, title: file.name, url, objectUrl: url });
+        setPreviewItem({ kind, title: file.name, url, blob: file, objectUrl: url });
     };
 
     const closePreview = () => setPreviewItem(null);

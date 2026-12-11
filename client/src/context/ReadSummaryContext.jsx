@@ -265,6 +265,7 @@ export const ReadSummaryProvider = ({ children }) => {
     const [media, setMedia] = useState(null);
     const [rate, setRate] = useState(1);
     const [expanded, setExpanded] = useState(false);
+    const [minimized, setMinimized] = useState(false);
     const playlistId = useId();
     const [deleteTarget, setDeleteTarget] = useState(null);
     const deleteDialogOpen = Boolean(deleteTarget);
@@ -275,6 +276,7 @@ export const ReadSummaryProvider = ({ children }) => {
     const [voicesLoading, setVoicesLoading] = useState(false);
     const [voicesError, setVoicesError] = useState('');
     const panelRef = useRef(null);
+    const reopenPlayerRef = useRef(null);
     const playlistToggleRef = useRef(null);
     const recordingDeleteTriggerRef = useRef(null);
     const menuRef = useRef(null);
@@ -314,6 +316,7 @@ export const ReadSummaryProvider = ({ children }) => {
         }
 
         event.preventDefault();
+        panelRef.current?.focus({ preventScroll: true });
         event.currentTarget.setPointerCapture?.(event.pointerId);
         const rect = panelRef.current.getBoundingClientRect();
         dragRef.current = {
@@ -360,7 +363,7 @@ export const ReadSummaryProvider = ({ children }) => {
     }, [updatePanelPosition]);
 
     useEffect(() => {
-        if (!panelPosition || !queue.visible || !panelRef.current) return undefined;
+        if (!panelPosition || !queue.visible || minimized || !panelRef.current) return undefined;
         const onResize = () => {
             const clamped = clampReadSummaryPosition({ ...panelPosition, ...getPanelBounds() });
             if (clamped.x !== panelPosition.x || clamped.y !== panelPosition.y) setPanelPosition(clamped);
@@ -372,7 +375,7 @@ export const ReadSummaryProvider = ({ children }) => {
             observer.disconnect();
             window.removeEventListener('resize', onResize);
         };
-    }, [getPanelBounds, panelPosition, queue.visible]);
+    }, [getPanelBounds, minimized, panelPosition, queue.visible]);
 
 
     const refreshAvailability = useCallback(async () => {
@@ -519,6 +522,7 @@ export const ReadSummaryProvider = ({ children }) => {
         changeQueue(() => ({ ...emptyQueue, items, storageKey }));
         setPlayback(null);
         setExpanded(false);
+        setMinimized(false);
         setContextMenu(null);
         setDeleteTarget(null);
         if (isAuthenticated) loadVoices();
@@ -532,7 +536,31 @@ export const ReadSummaryProvider = ({ children }) => {
 
     const closePlayer = () => {
         setPlayback(null);
+        setMinimized(false);
         changeQueue(state => ({ ...state, activeId: '', visible: false, finished: false }));
+    };
+
+    const handlePlayerKey = (event) => {
+        if (event.key !== 'Escape') {
+            consumeDeleteShortcut(event);
+            return;
+        }
+        if (event.defaultPrevented || !event.currentTarget.contains(event.target)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (event.repeat) return;
+        setMinimized(true);
+        window.requestAnimationFrame(() => reopenPlayerRef.current?.focus());
+    };
+
+    const reopenPlayer = () => {
+        if (minimized) {
+            setMinimized(false);
+        } else {
+            setExpanded(true);
+            changeQueue(state => ({ ...state, visible: true }));
+        }
+        window.requestAnimationFrame(() => panelRef.current?.focus({ preventScroll: true }));
     };
 
     const openReadSummaryMenu = useCallback((event, emailId = '', subject = '') => {
@@ -553,17 +581,9 @@ export const ReadSummaryProvider = ({ children }) => {
         if (!contextMenu) return undefined;
         menuRef.current?.querySelector('button:not(:disabled)')?.focus();
         const outside = event => { if (!menuRef.current?.contains(event.target)) dismissMenu(); };
-        const escape = event => {
-            if (event.key === 'Escape') {
-                event.stopPropagation();
-                dismissMenu(true);
-            }
-        };
         window.addEventListener('pointerdown', outside);
-        window.addEventListener('keydown', escape);
         return () => {
             window.removeEventListener('pointerdown', outside);
-            window.removeEventListener('keydown', escape);
         };
     }, [contextMenu, dismissMenu]);
 
@@ -702,17 +722,17 @@ export const ReadSummaryProvider = ({ children }) => {
     return (
         <ReadSummaryContext.Provider value={value}>
             {children}
-            {!queue.visible && queue.items.length > 0 && (
-                <button type="button" onClick={() => { setExpanded(true); changeQueue(state => ({ ...state, visible: true })); }}
-                    className="fixed bottom-4 right-4 z-[80] flex items-center gap-2 rounded-lg bg-slate-900 px-3 py-2 text-sm text-white shadow-lg">
+            {(minimized || (!queue.visible && queue.items.length > 0)) && (
+                <button ref={reopenPlayerRef} type="button" onClick={reopenPlayer}
+                    className="fixed bottom-4 right-4 z-[80] flex items-center gap-2 rounded-lg bg-slate-900 px-3 py-2 text-sm text-white shadow-lg focus-visible:outline focus-visible:outline-blue-500">
                     <ListMusic size={18} aria-hidden="true" /> Open player ({queue.items.length})
                 </button>
             )}
             {queue.visible && (
-                <section ref={panelRef} aria-label="Read-aloud player"
+                <section ref={panelRef} aria-label="Read-aloud player" hidden={minimized} tabIndex={-1}
                     style={panelPosition && { left: panelPosition.x, top: panelPosition.y }}
                     className={'fixed z-[80] w-[min(24rem,calc(100vw-2rem))] rounded-2xl border border-slate-700 bg-slate-900 text-white shadow-2xl ' + (panelPosition ? '' : 'bottom-4 right-4')}
-                    onContextMenu={openReadSummaryMenu} onKeyDown={consumeDeleteShortcut}>
+                    onContextMenu={openReadSummaryMenu} onKeyDown={handlePlayerKey}>
                     <div className="flex items-center gap-1 px-3 py-1">
                         <div onPointerDown={startPanelDrag} className="flex h-9 min-w-0 flex-1 touch-none cursor-grab items-center gap-2 font-semibold active:cursor-grabbing">
                             <GripHorizontal size={16} aria-hidden="true" className="shrink-0 text-slate-400" />
@@ -786,6 +806,12 @@ export const ReadSummaryProvider = ({ children }) => {
                     className="fixed z-[90] w-48 rounded-lg border border-slate-600 bg-slate-900 py-1 text-white shadow-xl"
                     style={{ left: Math.max(8, Math.min(contextMenu.x, window.innerWidth - 200)), top: Math.max(8, Math.min(contextMenu.y, window.innerHeight - menuOptions.length * 36 - 16)) }}
                     onKeyDown={event => {
+                        if (event.key === 'Escape') {
+                            event.preventDefault();
+                            event.stopPropagation();
+                            if (!event.repeat) dismissMenu(true);
+                            return;
+                        }
                         if (consumeDeleteShortcut(event)) {
                             if (!event.repeat && hasSavedRecording(menuItem)) {
                                 dismissMenu(true);
