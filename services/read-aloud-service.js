@@ -181,7 +181,10 @@ const getJobSnapshot = (job) => ({
     summary: job.summary || '',
     audio_url: job.status === 'ready' ? `/read-aloud/audio/${job.filename}` : '',
     ...(job.streamPath && job.status !== 'ready' && job.status !== 'error'
-        ? { stream_url: `/read-aloud/${job.job_id}/stream` }
+        ? {
+            stream_url: `/read-aloud/${job.job_id}/stream`,
+            recording_url: `/read-aloud/audio/${job.filename}`
+        }
         : {}),
     error: job.error || ''
 });

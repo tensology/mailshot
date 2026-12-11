@@ -392,7 +392,7 @@ export const ReadSummaryProvider = ({ children }) => {
 
     const prepareRecording = useCallback(async (item, force) => {
         const { emailId, token } = item;
-        const current = () => queueRef.current.items.some(row => row.token === token);
+        const current = () => queueRef.current.items.some(row => row.token === token && isPreparingRecording(row));
         const update = (fields) => changeQueue(state => ({
             ...state, items: state.items.map(row => row.token === token ? { ...row, ...fields } : row)
         }));
@@ -598,6 +598,14 @@ export const ReadSummaryProvider = ({ children }) => {
                 url = stream.url;
                 setMedia({ playback, url, seekReady: false });
                 await stream.finished;
+                if (!abort.signal.aborted && job.recording_url) {
+                    const saved = { job_id: job.job_id, status: 'ready', audio_url: job.recording_url };
+                    changeQueue(state => ({
+                        ...state,
+                        items: state.items.map(item => item.token === playback.token
+                            ? { ...item, job: saved, status: 'ready' } : item)
+                    }));
+                }
             } else {
                 const response = await fetchAuthorizedAudio(job.audio_url, abort.signal);
                 const blob = await response.blob();
@@ -613,7 +621,7 @@ export const ReadSummaryProvider = ({ children }) => {
             abort.abort();
             if (url) URL.revokeObjectURL(url);
         };
-    }, [onAudioError, playback]);
+    }, [changeQueue, onAudioError, playback]);
 
     const pendingEmailIds = useMemo(() => new Set(queue.items.filter(isPreparingRecording).map(item => item.emailId)), [queue.items]);
     const value = useMemo(() => ({
@@ -704,7 +712,9 @@ export const ReadSummaryProvider = ({ children }) => {
                                 <div className="min-w-0 flex-1 py-1" onDoubleClick={() => playRecording(item)}>
                                     <p className="truncate text-sm" title={item.subject}>{item.subject}</p>
                                     <p className="text-xs text-slate-400" title={typeof item.error === 'string' ? item.error : undefined}>
-                                        {item.status === 'preparing' ? 'Preparing' : item.status === 'error' ? 'Could not prepare' : item.played ? 'Played' : 'Ready'}
+                                        {item.status === 'preparing'
+                                            ? (item.emailId === active?.emailId && activeMedia?.url ? 'Streaming' : 'Preparing')
+                                            : item.status === 'error' ? 'Could not prepare' : item.played ? 'Played' : 'Ready'}
                                     </p>
                                 </div>
                                 <button type="button" className={playerButton} aria-label={'Options for ' + item.subject} aria-haspopup="menu"
