@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
 import API from '../services/api';
 import { API_URLS } from '../services/api.urls';
 import { API_URL } from '../config/env';
@@ -7,10 +7,12 @@ import IconButton from '../components/ui/IconButton';
 import Toast from '../components/ui/Toast';
 import MailshotIcon from '../components/ui/MailshotIcon';
 import ReadAloudVoicePicker from '../components/ReadAloudVoicePicker';
+import ConfirmDialog from '../components/common/ConfirmDialog';
+import { ChevronDown, ChevronUp, GripHorizontal, ListMusic, MoreHorizontal, Play } from 'lucide-react';
 import { openReadAloudStream, supportsReadAloudStreaming } from '../utils/streamReadAloud';
+import { getStoredRecordings, isPreparingRecording, nextRecording, storeRecordings } from '../utils/readAloudQueue';
 import {
-    clampReadSummaryPosition,
-    getDefaultReadSummaryPosition
+    clampReadSummaryPosition
 } from '../utils/readSummaryPanel';
 
 const playbackRates = [0.75, 1, 1.25, 1.5, 2];
@@ -90,16 +92,6 @@ const storePanelPosition = (position) => {
     }
 };
 
-const ReadSummaryShell = ({ children, tone = 'default' }) => (
-    <div
-        className={`fixed bottom-4 left-4 z-[80] w-[min(24rem,calc(100vw-2rem))] rounded-2xl border bg-slate-900 p-4 text-white shadow-2xl ${
-            tone === 'preparing' ? 'border-blue-500/40' : 'border-slate-800'
-        }`}
-    >
-        {children}
-    </div>
-);
-
 const formatClock = (seconds) => {
     if (!Number.isFinite(seconds) || seconds < 0) {
         return '0:00';
@@ -112,11 +104,12 @@ const ReadSummaryPlayer = ({
     audioUrl,
     streaming,
     seekReady,
+    subject,
+    preparing,
     onAudioError,
-    onClose,
-    panelRef,
-    position,
-    onDragStart,
+    onEnded,
+    rate,
+    setRate,
     voices = [],
     activeVoiceId = '',
     onSelectVoice,
@@ -128,7 +121,6 @@ const ReadSummaryPlayer = ({
     const [playing, setPlaying] = useState(false);
     const [current, setCurrent] = useState(0);
     const [duration, setDuration] = useState(0);
-    const [rate, setRate] = useState(1);
     const [buffering, setBuffering] = useState(true);
     const activeVoice = voices.find((voice) => voice.id === activeVoiceId) || null;
     const progress = duration > 0 ? Math.min(100, (current / duration) * 100) : 0;
@@ -163,7 +155,7 @@ const ReadSummaryPlayer = ({
     };
 
     return (
-        <ReadSummaryShell>
+        <div className="px-4 pb-3">
             <audio
                 ref={node => {
                     audioRef.current = node;
@@ -172,6 +164,7 @@ const ReadSummaryPlayer = ({
                 src={audioUrl || undefined}
                 autoPlay={Boolean(audioUrl)}
                 preload="auto"
+                onLoadStart={() => { setCurrent(0); setDuration(0); setBuffering(true); }}
                 onTimeUpdate={(event) => setCurrent(event.currentTarget.currentTime)}
                 onLoadedMetadata={(event) => {
                     event.currentTarget.playbackRate = rate;
@@ -185,7 +178,7 @@ const ReadSummaryPlayer = ({
                 onWaiting={() => setBuffering(true)}
                 onCanPlay={() => setBuffering(false)}
                 onPause={() => setPlaying(false)}
-                onEnded={() => { setPlaying(false); setBuffering(false); }}
+                onEnded={() => { setPlaying(false); setBuffering(false); onEnded(); }}
                 onError={onAudioError}
             />
 
@@ -193,15 +186,11 @@ const ReadSummaryPlayer = ({
                 <ReadAloudVoicePicker voices={voices} activeVoiceId={activeVoiceId} loading={voicesLoading} error={voicesError} onRetry={onRetryVoices} onSelect={onSelectVoice} />
 
                 <div className="min-w-0 flex-1">
-                    <p className="truncate text-sm font-semibold">{activeVoice?.name || 'Read summary'}</p>
+                    <p className="truncate text-sm font-semibold" title={subject}>{subject || activeVoice?.name || 'Read summary'}</p>
                     <p className="truncate text-xs text-slate-400" role="status">
-                        {buffering ? 'Buffering audio…' : streaming ? 'Streaming summary' : 'Read summary'}
+                        {preparing ? 'Preparing summary…' : buffering ? 'Buffering audio…' : streaming ? 'Streaming summary' : activeVoice?.name || 'Read summary'}
                     </p>
                 </div>
-
-                <IconButton label="Close player" size="sm" onClick={onClose} className="shrink-0 self-start text-slate-300 hover:bg-slate-800">
-                    <MailshotIcon name="close" size={20} />
-                </IconButton>
             </div>
 
             <div className="mt-3 flex items-center gap-3">
@@ -248,54 +237,43 @@ const ReadSummaryPlayer = ({
                 </select>
             </div>
 
-        </ReadSummaryShell>
+        </div>
     );
 };
 
 
-const ReadSummaryPreparing = ({ message = 'Preparing read summary', summary = '' }) => (
-    <ReadSummaryShell tone="preparing">
-        <div className="flex items-center gap-3">
-            <span className="flex h-14 w-14 shrink-0 items-center justify-center rounded-xl border border-slate-700 bg-slate-800 shadow-lg">
-                <MailshotIcon name="refresh" size={28} active />
-            </span>
-            <div className="min-w-0 flex-1">
-                <p className="text-sm font-semibold text-white">{message}</p>
-                {summary && <p className="mt-0.5 line-clamp-2 text-xs text-slate-400">{summary}</p>}
-            </div>
-        </div>
-    </ReadSummaryShell>
-);
+const emptyQueue = { items: [], activeId: '', visible: false, finished: false };
+const playerButton = 'grid h-9 w-9 shrink-0 place-items-center rounded-md text-slate-200 hover:bg-slate-700 focus-visible:outline focus-visible:outline-blue-300 disabled:opacity-40';
 
 export const ReadSummaryProvider = ({ children }) => {
-    const { isAuthenticated, activeAccountId } = useAuth();
+    const { isAuthenticated, activeAccountId, username } = useAuth();
+    const storageKey = isAuthenticated && activeAccountId && username
+        ? `mailshot:read-aloud:${username}:${activeAccountId}`
+        : '';
     const [enabled, setEnabled] = useState(false);
-    const [playerJob, setPlayerJob] = useState(null);
-    const [audioUrl, setAudioUrl] = useState('');
-    const [seekReady, setSeekReady] = useState(false);
-    const [pendingEmailId, setPendingEmailId] = useState('');
-    const [pendingJobId, setPendingJobId] = useState('');
-    const [preparingMessage, setPreparingMessage] = useState('Preparing read summary');
-    const [preparingSummary, setPreparingSummary] = useState('');
+    const [queue, setQueue] = useState(emptyQueue);
+    const queueRef = useRef(emptyQueue);
+    const [playback, setPlayback] = useState(null);
+    const [media, setMedia] = useState(null);
+    const [rate, setRate] = useState(1);
+    const [expanded, setExpanded] = useState(false);
+    const playlistId = useId();
+    const [deleteTarget, setDeleteTarget] = useState(null);
     const [toast, setToast] = useState({ open: false, message: '', severity: 'success' });
-    const [contextMenu, setContextMenu] = useState({ open: false, x: 0, y: 0, emailId: '' });
+    const [contextMenu, setContextMenu] = useState(null);
     const [voices, setVoices] = useState([]);
     const [activeVoiceId, setActiveVoiceId] = useState('');
     const [voicesLoading, setVoicesLoading] = useState(false);
     const [voicesError, setVoicesError] = useState('');
-    const [playerEmailId, setPlayerEmailId] = useState('');
     const panelRef = useRef(null);
-    const voicesLoadedRef = useRef(false);
+    const menuRef = useRef(null);
     const dragRef = useRef(null);
-    const pendingJobIdRef = useRef('');
-    const playbackRequest = useRef(0);
-    const pollTimerRef = useRef(null);
-    const [panelPosition, setPanelPosition] = useState(() => (
-        readStoredPanelPosition() || getDefaultReadSummaryPosition({
-            viewportWidth: typeof window === 'undefined' ? 0 : window.innerWidth,
-            viewportHeight: typeof window === 'undefined' ? 0 : window.innerHeight
-        })
-    ));
+    const changeQueue = useCallback((change) => {
+        const next = change(queueRef.current);
+        queueRef.current = next;
+        setQueue(next);
+    }, []);
+    const [panelPosition, setPanelPosition] = useState(readStoredPanelPosition);
 
     const getPanelBounds = useCallback(() => {
         const rect = panelRef.current?.getBoundingClientRect();
@@ -326,18 +304,19 @@ export const ReadSummaryProvider = ({ children }) => {
 
         event.preventDefault();
         event.currentTarget.setPointerCapture?.(event.pointerId);
+        const rect = panelRef.current.getBoundingClientRect();
         dragRef.current = {
             pointerId: event.pointerId,
             startX: event.clientX,
             startY: event.clientY,
-            origin: panelPosition
+            origin: { x: rect.left, y: rect.top }
         };
-    }, [panelPosition]);
+    }, []);
 
     useEffect(() => {
         const onPointerMove = (event) => {
             const drag = dragRef.current;
-            if (!drag) {
+            if (!drag || drag.pointerId !== event.pointerId) {
                 return;
             }
 
@@ -348,7 +327,7 @@ export const ReadSummaryProvider = ({ children }) => {
         };
 
         const onPointerUp = (event) => {
-            if (!dragRef.current) {
+            if (dragRef.current?.pointerId !== event.pointerId) {
                 return;
             }
             const drag = dragRef.current;
@@ -370,144 +349,128 @@ export const ReadSummaryProvider = ({ children }) => {
     }, [updatePanelPosition]);
 
     useEffect(() => {
-        const onResize = () => updatePanelPosition(panelPosition, true);
+        if (!panelPosition || !queue.visible || !panelRef.current) return undefined;
+        const onResize = () => {
+            const clamped = clampReadSummaryPosition({ ...panelPosition, ...getPanelBounds() });
+            if (clamped.x !== panelPosition.x || clamped.y !== panelPosition.y) setPanelPosition(clamped);
+        };
+        const observer = new ResizeObserver(onResize);
+        observer.observe(panelRef.current);
         window.addEventListener('resize', onResize);
-        return () => window.removeEventListener('resize', onResize);
-    }, [panelPosition, updatePanelPosition]);
+        return () => {
+            observer.disconnect();
+            window.removeEventListener('resize', onResize);
+        };
+    }, [getPanelBounds, panelPosition, queue.visible]);
 
-    const clearPollTimer = useCallback(() => {
-        if (pollTimerRef.current) {
-            window.clearTimeout(pollTimerRef.current);
-            pollTimerRef.current = null;
-        }
-    }, []);
 
     const refreshAvailability = useCallback(async () => {
-        if (!isAuthenticated || !getAuthToken()) {
-            setEnabled(false);
-            return;
-        }
-
-        const result = await requestApi(API_URLS.getSettings, {}, '');
-        setEnabled(Boolean(result.data?.permissions?.read_aloud_enabled));
-    }, [isAuthenticated]);
+        const result = isAuthenticated && getAuthToken() && await requestApi(API_URLS.getSettings, {}, '');
+        setEnabled(Boolean(result?.data?.permissions?.read_aloud_enabled));
+    }, [activeAccountId, isAuthenticated]);
 
     useEffect(() => {
-        refreshAvailability().catch(() => setEnabled(false));
+        refreshAvailability();
+        window.addEventListener('mailshot:settings-updated', refreshAvailability);
+        return () => window.removeEventListener('mailshot:settings-updated', refreshAvailability);
     }, [refreshAvailability]);
 
-    useEffect(() => {
-        const onSettingsChanged = () => {
-            refreshAvailability().catch(() => setEnabled(false));
-        };
-
-        window.addEventListener('mailshot:settings-updated', onSettingsChanged);
-        return () => window.removeEventListener('mailshot:settings-updated', onSettingsChanged);
-    }, [refreshAvailability]);
-
-    useEffect(() => () => clearPollTimer(), [clearPollTimer]);
-
-    const clearPreparing = useCallback(() => {
-        setPendingEmailId('');
-        setPendingJobId('');
-        setPreparingMessage('Preparing read summary');
-        setPreparingSummary('');
-        pendingJobIdRef.current = '';
+    const reportError = useCallback((message) => {
+        setToast({ open: true, message: typeof message === 'string' ? message : 'Could not prepare read summary', severity: 'error' });
     }, []);
 
-    const handleError = useCallback((message) => {
-        clearPreparing();
-        setToast({ open: true, message: message || 'Could not prepare read summary', severity: 'error' });
-    }, [clearPreparing]);
+    const advance = useCallback((emailId) => {
+        changeQueue(state => {
+            if (state.activeId !== emailId) return state;
+            const nextId = nextRecording(state.items, emailId);
+            return {
+                ...state, activeId: nextId || emailId, finished: !nextId,
+                items: state.items.map(item => item.emailId === emailId ? { ...item, played: true } : item)
+            };
+        });
+    }, [changeQueue]);
 
-    const applyReadyJob = useCallback((job) => {
-        setPlayerJob(job);
-        clearPreparing();
-    }, [clearPreparing]);
+    const prepareRecording = useCallback(async (item, force) => {
+        const { emailId, token } = item;
+        const current = () => queueRef.current.items.some(row => row.token === token);
+        const update = (fields) => changeQueue(state => ({
+            ...state, items: state.items.map(row => row.token === token ? { ...row, ...fields } : row)
+        }));
 
-    const pollJob = useCallback(async (jobId) => {
-        const result = await requestApi(API_URLS.getReadAloudJob, {}, jobId);
-        if (pendingJobIdRef.current !== jobId) {
+        let result = await requestApi(API_URLS.startReadAloud, { force }, emailId);
+        while (current()) {
+            const job = result.data;
+            if (result.error || !isJobPayload(job) || job.status === 'error' || !job.job_id) {
+                const error = result.error || job?.error || 'Could not prepare read summary';
+                update({ status: 'error', error });
+                if (queueRef.current.activeId === emailId) {
+                    setExpanded(true);
+                    advance(emailId);
+                }
+                return;
+            }
+            if (job.status === 'ready' && job.audio_url) {
+                update({ job, status: 'ready' });
+                return;
+            }
+            update({ job });
+            await new Promise(resolve => window.setTimeout(resolve, POLL_MS));
+            if (current()) result = await requestApi(API_URLS.getReadAloudJob, {}, job.job_id);
+        }
+    }, [advance, changeQueue]);
+
+    const startReadSummary = useCallback((emailId, { subject, force = false } = {}) => {
+        if (!emailId) return;
+        const existing = queueRef.current.items.find(item => item.emailId === emailId);
+        const replace = existing && (existing.status === 'error' || (force && !isPreparingRecording(existing)));
+        if (queueRef.current.finished && queueRef.current.activeId === emailId) setPlayback(null);
+        const item = {
+            emailId, subject: subject || existing?.subject || '(no subject)',
+            status: 'preparing', token: Symbol(emailId), played: false
+        };
+        changeQueue(state => ({
+            ...state, visible: true, finished: false,
+            activeId: state.finished || !state.activeId ? emailId : state.activeId,
+            items: replace
+                ? state.items.map(row => row.emailId === emailId ? item : row)
+                : existing ? state.items : [...state.items, item]
+        }));
+        if (!existing || replace) prepareRecording(item, force);
+        if (queueRef.current.items.length > 1) setExpanded(true);
+    }, [changeQueue, prepareRecording]);
+
+    const playRecording = useCallback((item) => {
+        if (item.status === 'error') startReadSummary(item.emailId, { subject: item.subject });
+        if (queueRef.current.activeId === item.emailId && playback && !queueRef.current.finished && item.status !== 'error') {
+            panelRef.current?.querySelector('audio')?.play().catch(() => {});
             return;
         }
+        setPlayback(null);
+        changeQueue(state => ({ ...state, activeId: item.emailId, visible: true, finished: false }));
+    }, [changeQueue, playback, startReadSummary]);
 
-        if (result.error) {
-            handleError(result.error);
+    const removeRecording = useCallback((emailId) => {
+        changeQueue(state => ({
+            ...state,
+            activeId: state.activeId === emailId ? nextRecording(state.items, emailId) : state.activeId,
+            finished: state.activeId === emailId ? false : state.finished,
+            items: state.items.filter(item => item.emailId !== emailId)
+        }));
+    }, [changeQueue]);
+
+    const active = queue.items.find(item => item.emailId === queue.activeId);
+    useEffect(() => {
+        if (!active || !queue.visible || active.status === 'error') {
+            setPlayback(null);
             return;
         }
-
-        if (result.data?.status === 'ready') {
-            applyReadyJob(result.data);
-            return;
-        }
-
-        if (result.data?.summary) {
-            setPreparingSummary(result.data.summary);
-        }
-
-        if (result.data?.status === 'error') {
-            handleError(result.data.error || 'Could not generate read summary audio');
-            return;
-        }
-
-        pollTimerRef.current = window.setTimeout(() => {
-            pollJob(jobId);
-        }, POLL_MS);
-    }, [applyReadyJob, handleError]);
-
-    const startReadSummary = useCallback(async (emailId, options = {}) => {
-        if (!emailId) {
-            return { error: 'No email selected' };
-        }
-
-        clearPollTimer();
-        const requestId = ++playbackRequest.current;
-        clearPreparing();
-        setPlayerEmailId(emailId);
-        setPlayerJob(null);
-        setPreparingMessage(options.audioReady ? 'Loading audio…' : 'Preparing read summary');
-        setPreparingSummary(options.summaryPreview || '');
-        setPendingEmailId(emailId);
-
-        const result = await requestApi(API_URLS.startReadAloud, { force: Boolean(options.force) }, emailId);
-        if (requestId !== playbackRequest.current) return { error: '' };
-        if (!isJobPayload(result.data)) {
-            const message = result.error || 'Could not prepare read summary';
-            handleError(message);
-            return { error: message };
-        }
-
-        if (result.data.status === 'ready') {
-            applyReadyJob(result.data);
-            return { data: result.data, error: '' };
-        }
-
-        if (result.data.status === 'error') {
-            const message = result.data.error || 'Could not generate read summary audio';
-            handleError(message);
-            return { error: message };
-        }
-
-        if (result.data.summary) {
-            setPreparingSummary(result.data.summary);
-        }
-
-        if (!result.data.job_id) {
-            handleError('Read summary did not return a job id');
-            return { error: 'Read summary did not return a job id' };
-        }
-
-        pendingJobIdRef.current = result.data.job_id;
-        setPendingJobId(result.data.job_id);
-        if (result.data.stream_url && supportsReadAloudStreaming()) {
-            setPlayerJob(result.data);
-            return { data: result.data, error: '' };
-        }
-        pollTimerRef.current = window.setTimeout(() => {
-            pollJob(result.data.job_id);
-        }, POLL_MS);
-        return { data: result.data, error: '' };
-    }, [applyReadyJob, clearPollTimer, clearPreparing, handleError, pollJob]);
+        if (playback?.token === active.token) return;
+        const job = active.job;
+        const canPlay = job?.audio_url || (job?.stream_url && supportsReadAloudStreaming());
+        setPlayback(canPlay
+            ? { token: active.token, job, emailId: active.emailId }
+            : null);
+    }, [active, playback, queue.visible]);
 
     const loadVoices = useCallback(async () => {
         setVoicesLoading(true);
@@ -531,162 +494,250 @@ export const ReadSummaryProvider = ({ children }) => {
             throw new Error(typeof result.error === 'string' ? result.error : 'The voice could not be saved. Please try again.');
         }
         setActiveVoiceId(result.data?.active_voice_id || voiceId);
-        if (playerEmailId) {
-            startReadSummary(playerEmailId, { force: true });
-        }
-    }, [playerEmailId, startReadSummary]);
 
-    // Load the voice library (and the account's saved voice) as soon as the user
-    // is signed in, so the player/modal show the right character after a refresh.
+        const item = queueRef.current.items.find(row => row.emailId === queueRef.current.activeId);
+        if (item && !isPreparingRecording(item)) {
+            startReadSummary(item.emailId, { subject: item.subject, force: true });
+        }
+    }, [startReadSummary]);
+
     useEffect(() => {
-        if (isAuthenticated && !voicesLoadedRef.current) {
-            voicesLoadedRef.current = true;
-            loadVoices();
-        }
-    }, [isAuthenticated, loadVoices]);
+        const items = storageKey ? getStoredRecordings(storageKey).map(item => ({
+            ...item, token: Symbol(item.emailId)
+        })) : [];
+        changeQueue(() => ({ ...emptyQueue, items, storageKey }));
+        setPlayback(null);
+        setExpanded(false);
+        setContextMenu(null);
+        setDeleteTarget(null);
+        if (isAuthenticated) loadVoices();
+        for (const item of items.filter(isPreparingRecording)) prepareRecording(item, false);
+        return () => { queueRef.current = emptyQueue; };
+    }, [changeQueue, isAuthenticated, loadVoices, prepareRecording, storageKey]);
 
-    const closePlayer = useCallback(() => {
-        playbackRequest.current += 1;
-        clearPollTimer();
-        clearPreparing();
-        setPlayerJob(null);
-    }, [clearPollTimer, clearPreparing]);
+    useEffect(() => {
+        if (storageKey && queue.storageKey === storageKey) storeRecordings(storageKey, queue.items);
+    }, [queue.items, queue.storageKey, storageKey]);
 
-    useEffect(closePlayer, [activeAccountId, closePlayer, isAuthenticated]);
+    const closePlayer = () => {
+        setPlayback(null);
+        changeQueue(state => ({ ...state, activeId: '', visible: false, finished: false }));
+    };
 
-    const openReadSummaryMenu = useCallback((event, emailId) => {
-        if (!emailId) {
-            return;
-        }
+    const openReadSummaryMenu = useCallback((event, emailId = '', subject = '') => {
         event.preventDefault();
-        const x = Math.min(event.clientX, Math.max(8, window.innerWidth - 220));
-        const y = Math.min(event.clientY, Math.max(8, window.innerHeight - 64));
-        setContextMenu({ open: true, x, y, emailId });
+        event.stopPropagation();
+        const anchor = event.currentTarget;
+        const rect = anchor.getBoundingClientRect();
+        const point = event.type === 'contextmenu' && (event.clientX || event.clientY);
+        setContextMenu({ emailId, subject, x: point ? event.clientX : rect.left, y: point ? event.clientY : rect.bottom, anchor });
     }, []);
 
+    const dismissMenu = useCallback((restore = false) => {
+        if (restore && contextMenu?.anchor.isConnected) contextMenu.anchor.focus();
+        setContextMenu(null);
+    }, [contextMenu]);
+
     useEffect(() => {
-        if (!contextMenu.open) {
-            return undefined;
-        }
-        const close = () => setContextMenu((menu) => ({ ...menu, open: false }));
-        const onKey = (event) => {
+        if (!contextMenu) return undefined;
+        menuRef.current?.querySelector('button:not(:disabled)')?.focus();
+        const outside = event => { if (!menuRef.current?.contains(event.target)) dismissMenu(); };
+        const escape = event => {
             if (event.key === 'Escape') {
-                close();
+                event.stopPropagation();
+                dismissMenu(true);
             }
         };
-        window.addEventListener('click', close);
-        window.addEventListener('scroll', close, true);
-        window.addEventListener('keydown', onKey);
+        window.addEventListener('pointerdown', outside);
+        window.addEventListener('keydown', escape);
         return () => {
-            window.removeEventListener('click', close);
-            window.removeEventListener('scroll', close, true);
-            window.removeEventListener('keydown', onKey);
+            window.removeEventListener('pointerdown', outside);
+            window.removeEventListener('keydown', escape);
         };
-    }, [contextMenu.open]);
+    }, [contextMenu, dismissMenu]);
 
-    const onAudioError = useCallback(() => {
-        closePlayer();
-        handleError('Could not play read summary audio. Try opening it again.');
-    }, [closePlayer, handleError]);
+    const deleteRecording = async () => {
+        const item = deleteTarget;
+        if (!item || item.deleting) return;
+        setDeleteTarget({ ...item, deleting: true });
+        const result = await requestApi(API_URLS.deleteReadAloud, {}, { emailId: item.emailId, jobId: item.job.job_id });
+        const current = queueRef.current.items.find(row => row.token === item.token);
+        setDeleteTarget(target => target?.token === item.token ? null : target);
+        if (!current) return;
+        if (result.error) {
+            reportError(result.error);
+            return;
+        }
+        removeRecording(item.emailId);
+    };
+
+    const onAudioError = useCallback((source) => {
+        if (queueRef.current.activeId !== source.emailId) return;
+        const current = queueRef.current.items.find(row => row.token === source.token);
+        if (!current) return;
+        changeQueue(state => ({
+            ...state,
+            items: state.items.map(row => row.token === source.token ? { ...row, status: 'error' } : row)
+        }));
+        setPlayback(null);
+        reportError('Could not play this recording. Select it to try again.');
+        advance(source.emailId);
+    }, [advance, changeQueue, reportError]);
 
     useEffect(() => {
-        setAudioUrl('');
-        setSeekReady(false);
-        if (!playerJob) return undefined;
-
+        if (!playback) return undefined;
+        const { job } = playback;
         const abort = new AbortController();
         let url = '';
         const load = async () => {
-            if (playerJob.stream_url) {
+            if (job.stream_url) {
                 const stream = openReadAloudStream(
-                    () => fetchAuthorizedAudio(playerJob.stream_url, abort.signal),
+                    () => fetchAuthorizedAudio(job.stream_url, abort.signal),
                     abort.signal
                 );
                 url = stream.url;
-                setAudioUrl(url);
+                setMedia({ playback, url, seekReady: false });
                 await stream.finished;
             } else {
-                const response = await fetchAuthorizedAudio(playerJob.audio_url, abort.signal);
+                const response = await fetchAuthorizedAudio(job.audio_url, abort.signal);
                 const blob = await response.blob();
                 if (abort.signal.aborted) return;
                 url = URL.createObjectURL(blob);
-                setAudioUrl(url);
             }
-            if (abort.signal.aborted) return;
-            setSeekReady(true);
-            clearPreparing();
+            if (!abort.signal.aborted) setMedia({ playback, url, seekReady: true });
         };
         load().catch(() => {
-            if (!abort.signal.aborted) onAudioError();
+            if (!abort.signal.aborted) onAudioError(playback);
         });
         return () => {
             abort.abort();
             if (url) URL.revokeObjectURL(url);
         };
-    }, [clearPreparing, onAudioError, playerJob]);
+    }, [onAudioError, playback]);
 
+    const pendingEmailIds = useMemo(() => new Set(queue.items.filter(isPreparingRecording).map(item => item.emailId)), [queue.items]);
     const value = useMemo(() => ({
         enabled,
-        pendingEmailId,
-        pendingJobId,
-        isPreparing: Boolean(pendingJobId || pendingEmailId),
+        pendingEmailIds,
         startReadSummary,
         openReadSummaryMenu,
         refreshAvailability
-    }), [enabled, pendingEmailId, pendingJobId, startReadSummary, openReadSummaryMenu, refreshAvailability]);
+    }), [enabled, pendingEmailIds, startReadSummary, openReadSummaryMenu, refreshAvailability]);
+
+    const activeMedia = playback && media?.playback === playback && playback.token === active?.token ? media : null;
+    const menuItem = queue.items.find(item => item.emailId === contextMenu?.emailId);
+    const menuOptions = contextMenu?.emailId ? [
+        ...(menuItem ? [
+            { label: 'Remove from queue', run: () => removeRecording(menuItem.emailId) },
+            ...(menuItem.status === 'ready' ? [{ label: 'Delete saved audio', run: () => setDeleteTarget(menuItem) }] : [])
+        ] : []),
+        { label: 'Rebuild summary', disabled: isPreparingRecording(menuItem), run: () => startReadSummary(contextMenu.emailId, { subject: contextMenu.subject, force: true }) }
+    ] : [
+        ...(active && active.status !== 'error' ? [{
+            label: 'Change voice',
+            run: () => panelRef.current?.querySelector('button[title="Change voice"]')?.click()
+        }] : []),
+        { label: 'Dock bottom left', run: () => updatePanelPosition({ x: 16, y: window.innerHeight }, true) },
+        { label: 'Dock bottom right', run: () => updatePanelPosition({ x: window.innerWidth, y: window.innerHeight }, true) }
+    ];
 
     return (
         <ReadSummaryContext.Provider value={value}>
             {children}
-            {playerJob && (
-                <ReadSummaryPlayer
-                    key={playerJob.job_id}
-                    audioUrl={audioUrl}
-                    streaming={Boolean(playerJob.stream_url && !seekReady)}
-                    seekReady={seekReady}
-                    onAudioError={onAudioError}
-                    onClose={closePlayer}
-                    panelRef={panelRef}
-                    position={panelPosition}
-                    onDragStart={startPanelDrag}
-                    voices={voices}
-                    activeVoiceId={activeVoiceId}
-                    onSelectVoice={selectVoice}
-                    voicesLoading={voicesLoading}
-                    voicesError={voicesError}
-                    onRetryVoices={loadVoices}
-                />
+            {!queue.visible && queue.items.length > 0 && (
+                <button type="button" onClick={() => { setExpanded(true); changeQueue(state => ({ ...state, visible: true })); }}
+                    className="fixed bottom-4 left-4 z-[80] flex items-center gap-2 rounded-lg bg-slate-900 px-3 py-2 text-sm text-white shadow-lg">
+                    <ListMusic size={18} aria-hidden="true" /> Open player ({queue.items.length})
+                </button>
             )}
-            {!playerJob && (pendingJobId || pendingEmailId) && (
-                <ReadSummaryPreparing
-                    message={preparingMessage}
-                    summary={preparingSummary}
-                    panelRef={panelRef}
-                    position={panelPosition}
-                    onDragStart={startPanelDrag}
-                />
+            {queue.visible && (
+                <section ref={panelRef} aria-label="Read-aloud player"
+                    style={panelPosition && { left: panelPosition.x, top: panelPosition.y }}
+                    className={'fixed z-[80] w-[min(24rem,calc(100vw-2rem))] rounded-2xl border border-slate-700 bg-slate-900 text-white shadow-2xl ' + (panelPosition ? '' : 'bottom-4 left-4')}
+                    onContextMenu={openReadSummaryMenu}>
+                    <div className="flex items-center gap-1 px-3 py-1">
+                        <div onPointerDown={startPanelDrag} className="flex h-9 min-w-0 flex-1 touch-none cursor-grab items-center gap-2 font-semibold active:cursor-grabbing">
+                            <GripHorizontal size={16} aria-hidden="true" className="shrink-0 text-slate-400" />
+                            <span className="truncate text-sm">Read aloud</span>
+                        </div>
+                        <button type="button" aria-expanded={expanded} aria-controls={playlistId} onClick={() => setExpanded(open => !open)}
+                            className="flex h-9 items-center gap-1.5 rounded-md px-2 text-xs font-medium text-slate-100 hover:bg-slate-700 focus-visible:outline focus-visible:outline-blue-300">
+                            Playlist ({queue.items.length}) {expanded ? <ChevronUp size={14} aria-hidden="true" /> : <ChevronDown size={14} aria-hidden="true" />}
+                        </button>
+                        <button type="button" aria-label="Player options" aria-haspopup="menu" className={playerButton} onClick={openReadSummaryMenu}>
+                            <MoreHorizontal size={18} aria-hidden="true" />
+                        </button>
+                        <IconButton label="Close player" size="sm" onClick={closePlayer} className={playerButton}>
+                            <MailshotIcon name="close" size={20} />
+                        </IconButton>
+                    </div>
+                    {active && active.status !== 'error' && (
+                        <ReadSummaryPlayer
+                            key={active.emailId}
+                            subject={active.subject}
+                            audioUrl={activeMedia?.url || ''}
+                            streaming={Boolean(playback?.job.stream_url && !activeMedia?.seekReady)}
+                            seekReady={Boolean(activeMedia?.seekReady)}
+                            preparing={!activeMedia && isPreparingRecording(active)}
+                            onAudioError={() => { if (activeMedia) onAudioError(playback); }}
+                            onEnded={() => advance(active.emailId)}
+                            rate={rate}
+                            setRate={setRate}
+                            voices={voices}
+                            activeVoiceId={activeVoiceId}
+                            onSelectVoice={selectVoice}
+                            voicesLoading={voicesLoading}
+                            voicesError={voicesError}
+                            onRetryVoices={loadVoices}
+                        />
+                    )}
+                    <ul id={playlistId} hidden={!expanded} aria-label="Read-aloud playlist" className="max-h-[min(15rem,35dvh)] overflow-y-auto rounded-b-2xl border-t border-slate-700 bg-slate-950 py-1">
+                        {queue.items.length === 0 && <li className="px-4 py-3 text-sm text-slate-300">Click an email’s headphones to add it.</li>}
+                        {queue.items.map(item => (
+                            <li key={item.emailId} aria-current={item.emailId === queue.activeId ? 'true' : undefined}
+                                className={'flex items-center gap-1 px-2 ' + (item.emailId === queue.activeId ? 'bg-blue-950/70' : 'hover:bg-slate-900')}
+                                onContextMenu={event => openReadSummaryMenu(event, item.emailId, item.subject)}>
+                                <button type="button" className={playerButton} aria-label={(item.status === 'error' ? 'Retry ' : 'Play ') + item.subject}
+                                    onClick={() => playRecording(item)}>
+                                    {item.status === 'preparing' ? <MailshotIcon name="refresh" size={16} active /> : <Play size={15} aria-hidden="true" />}
+                                </button>
+                                <div className="min-w-0 flex-1 py-1" onDoubleClick={() => playRecording(item)}>
+                                    <p className="truncate text-sm" title={item.subject}>{item.subject}</p>
+                                    <p className="text-xs text-slate-400" title={typeof item.error === 'string' ? item.error : undefined}>
+                                        {item.status === 'preparing' ? 'Preparing' : item.status === 'error' ? 'Could not prepare' : item.played ? 'Played' : 'Ready'}
+                                    </p>
+                                </div>
+                                <button type="button" className={playerButton} aria-label={'Options for ' + item.subject} aria-haspopup="menu"
+                                    onClick={event => openReadSummaryMenu(event, item.emailId, item.subject)}>
+                                    <MoreHorizontal size={18} aria-hidden="true" />
+                                </button>
+                            </li>
+                        ))}
+                    </ul>
+                </section>
             )}
-            {contextMenu.open && (
-                <div
-                    role="menu"
-                    className="fixed z-[90] min-w-[12rem] overflow-hidden rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 py-1 shadow-xl"
-                    style={{ left: `${contextMenu.x}px`, top: `${contextMenu.y}px` }}
-                >
-                    <button
-                        type="button"
-                        role="menuitem"
-                        onClick={() => {
-                            const targetId = contextMenu.emailId;
-                            setContextMenu((menu) => ({ ...menu, open: false }));
-                            startReadSummary(targetId, { force: true });
-                        }}
-                        className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-slate-700 dark:text-slate-200 transition hover:bg-slate-100 dark:hover:bg-slate-800"
-                    >
-                        <MailshotIcon name="refresh" size={18} />
-                        Rebuild summary
-                    </button>
+            {contextMenu && (
+                <div ref={menuRef} role="menu" aria-label={contextMenu.emailId ? 'Recording options' : 'Player options'}
+                    className="fixed z-[90] w-48 rounded-lg border border-slate-600 bg-slate-900 py-1 text-white shadow-xl"
+                    style={{ left: Math.max(8, Math.min(contextMenu.x, window.innerWidth - 200)), top: Math.max(8, Math.min(contextMenu.y, window.innerHeight - menuOptions.length * 36 - 16)) }}
+                    onKeyDown={event => {
+                        if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+                        event.preventDefault();
+                        const buttons = Array.from(event.currentTarget.querySelectorAll('button:not(:disabled)'));
+                        const index = buttons.indexOf(document.activeElement);
+                        buttons[(index + (event.key === 'ArrowDown' ? 1 : buttons.length - 1)) % buttons.length]?.focus();
+                    }}>
+                    {menuOptions.map(({ label, run, disabled }) => (
+                        <button key={label} type="button" role="menuitem" disabled={disabled}
+                            className="block min-h-9 w-full px-3 text-left text-sm hover:bg-slate-700 focus:bg-slate-700 disabled:opacity-50"
+                            onClick={() => { dismissMenu(true); run(); }}>{label}</button>
+                    ))}
                 </div>
             )}
+            <ConfirmDialog open={Boolean(deleteTarget)} title="Delete saved audio?"
+                message="Mailshot will remove this recording. You can generate it again from the email."
+                confirmLabel="Delete audio" onConfirm={deleteRecording}
+                onCancel={() => { if (!deleteTarget?.deleting) setDeleteTarget(null); }} loading={Boolean(deleteTarget?.deleting)} />
             <Toast
                 open={toast.open}
                 message={toast.message}

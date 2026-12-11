@@ -26,6 +26,7 @@ import {
     syncMailbox,
     getMailboxCounts,
     startEmailReadAloud,
+    deleteEmailReadAloud,
     getEmailReadAloudJob,
     streamReadAloudAudio,
     startSummarizeAllEmails,
@@ -124,6 +125,7 @@ routes.get('/emails/search', searchEmails);
 routes.get('/email/:id/attachments.zip', downloadAllAttachments);
 routes.get('/email/:id/attachments/:attachmentId', downloadAttachment);
 routes.post('/email/:id/read-aloud', startEmailReadAloud);
+routes.delete('/email/:id/read-aloud/:jobId', deleteEmailReadAloud);
 routes.get('/read-aloud/audio/:filename', streamReadAloudAudio);
 routes.get('/read-aloud/:jobId/stream', requireAccountContext, serveReadAloudStream);
 routes.get('/read-aloud/:jobId', getEmailReadAloudJob);

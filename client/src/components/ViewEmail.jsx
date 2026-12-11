@@ -64,7 +64,7 @@ const ViewEmail = () => {
     const { showUndoDelete } = useUndoDelete();
     const {
         enabled: readSummaryEnabled,
-        pendingEmailId: readSummaryPendingEmailId,
+        pendingEmailIds: readSummaryPendingEmailIds,
         startReadSummary,
         openReadSummaryMenu
     } = useReadSummary();
@@ -436,21 +436,9 @@ const ViewEmail = () => {
         openReplyDraft(primaryEmail, mode);
     };
 
-    const startCurrentReadSummary = async () => {
-        if (!primaryEmail) {
-            return;
-        }
+    const startCurrentReadSummary = () => startReadSummary(primaryEmail?._id, { subject: primaryEmail?.subject });
 
-        const result = await startReadSummary(primaryEmail._id, {
-            audioReady: primaryEmail.read_aloud_status === 'ready',
-            summaryPreview: primaryEmail.read_summary_status === 'ready' ? primaryEmail.read_summary : ''
-        });
-        if (result.error) {
-            setSnackbar({ open: true, message: result.error, severity: 'error' });
-        }
-    };
-
-    const readSummaryLoading = readSummaryPendingEmailId === primaryEmail._id;
+    const readSummaryLoading = readSummaryPendingEmailIds.has(primaryEmail._id);
     const readAloudReady = primaryEmail.read_aloud_status === 'ready';
     const renderMessageAttachments = (message) => {
         const messageAttachments = getVisibleAttachments(message);
@@ -673,7 +661,7 @@ const ViewEmail = () => {
                             size="touch"
                             label={readSummaryLoading ? 'Preparing read summary' : readAloudReady ? 'Read summary (ready)' : 'Read Summary'}
                             onClick={startCurrentReadSummary}
-                            onContextMenu={(event) => openReadSummaryMenu(event, primaryEmail?._id)}
+                            onContextMenu={(event) => openReadSummaryMenu(event, primaryEmail?._id, primaryEmail?.subject)}
                             disabled={readSummaryLoading}
                             className={`${toolbarButtonClass} ${readAloudReady ? 'text-green-600 dark:text-green-300 hover:bg-green-50 dark:hover:bg-green-950' : 'text-blue-600 dark:text-blue-300 hover:bg-blue-50 dark:hover:bg-blue-950'}`}
                         >

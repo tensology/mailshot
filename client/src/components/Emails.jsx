@@ -133,7 +133,7 @@ const Emails = () => {
     const draftLoadsInFlight = useRef(new Set());
     const {
         enabled: readSummaryEnabled,
-        pendingEmailId: readSummaryPendingEmailId,
+        pendingEmailIds: readSummaryPendingEmailIds,
         startReadSummary,
         openReadSummaryMenu
     } = useReadSummary();
@@ -902,15 +902,7 @@ const Emails = () => {
         return () => window.removeEventListener('keydown', onKeyDown);
     });
 
-    const handleReadSummary = async (email) => {
-        const result = await startReadSummary(email?._id, {
-            audioReady: email?.read_aloud_status === 'ready',
-            summaryPreview: email?.read_summary_status === 'ready' ? email?.read_summary : ''
-        });
-        if (result.error) {
-            showActionToast(result.error, 'error');
-        }
-    };
+    const handleReadSummary = (email) => startReadSummary(email?._id, { subject: email?.subject });
 
     const openDraftEmail = async (email) => {
         // Ignore a second click while this draft is still loading.
@@ -1618,9 +1610,9 @@ const Emails = () => {
                                 senderColumnWidthCh={senderColumnWidthCh}
                                 rowTone={index % 2 === 1 ? 'muted' : 'plain'}
                                 readSummaryEnabled={readSummaryEnabled}
-                                readSummaryLoading={readSummaryPendingEmailId === email._id}
+                                readSummaryLoading={readSummaryPendingEmailIds.has(email._id)}
                                 onReadSummary={handleReadSummary}
-                                onReadSummaryContextMenu={(event) => openReadSummaryMenu(event, email._id)}
+                                onReadSummaryContextMenu={(event) => openReadSummaryMenu(event, email._id, email.subject)}
                                 onRowSelect={handleRowSelect}
                                 onCheckboxSelect={handleCheckboxSelect}
                                 onKeyboardDelete={handleKeyboardDelete}

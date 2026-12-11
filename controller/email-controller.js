@@ -26,10 +26,12 @@ import {
     getReadAloudAudioPath,
     getReadAloudJob,
     startReadAloudJob,
+    deleteReadAloudRecording,
     deleteReadAloudAssetsForEmails
 } from '../services/read-aloud-service.js';
 import {
     getBulkReadAloudStatus,
+    safePersistEmailReadAloudFields,
     startBulkReadAloudSummaries
 } from '../services/email-summary-service.js';
 import { isSuperUser } from '../services/settings-store.js';
@@ -1032,6 +1034,22 @@ export const getEmailReadAloudJob = async (request, response) => {
         return response.status(404).json('Read aloud job not found');
     }
     return response.status(200).json(job);
+};
+
+export const deleteEmailReadAloud = async (request, response) => {
+    try {
+        const { id, jobId } = request.params;
+        const email = isMailboxStoreReady()
+            ? await getMailboxRepository().findById(id)
+            : (await findEmailRecord(id))?.email;
+        if (!email) return response.status(404).json('Email not found');
+        if (deleteReadAloudRecording(String(email._id), jobId)) {
+            await safePersistEmailReadAloudFields(email, { read_aloud_status: '' });
+        }
+        return response.sendStatus(204);
+    } catch (error) {
+        return respondServerError(response, error, 'Could not delete the recording');
+    }
 };
 
 export const streamReadAloudAudio = async (request, response) => {

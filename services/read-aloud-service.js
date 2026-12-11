@@ -791,6 +791,25 @@ const deleteCacheFiles = (cacheKey, deleted = null) => {
     jobs.delete(cacheKey);
 };
 
+export const deleteReadAloudRecording = (emailId, jobId) => {
+    if (!/^[a-f0-9]{32}$/.test(jobId)) return false;
+    const cached = getCachedJob(jobId);
+    if (!cached) return false;
+    const meta = JSON.parse(fs.readFileSync(path.join(STORAGE_DIR, `${jobId}.json`), 'utf8'));
+    if (meta.email_id !== emailId) return false;
+
+    deleteCacheFiles(jobId);
+    const indexPath = getEmailIndexPath(emailId);
+    let index;
+    try {
+        index = JSON.parse(fs.readFileSync(indexPath, 'utf8'));
+    } catch {
+        // A missing or malformed index does not prevent deleting the recording.
+    }
+    if (index?.cache_key === jobId) fs.rmSync(indexPath, { force: true });
+    return true;
+};
+
 export const deleteReadAloudAssetsForEmail = (emailId) => {
     const normalizedId = String(emailId || '').trim();
     if (!normalizedId) {

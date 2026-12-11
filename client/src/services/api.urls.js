@@ -111,6 +111,11 @@ export const API_URLS = {
         method: 'GET',
         pathBuilder: (jobId) => `read-aloud/${jobId}`
     },
+    deleteReadAloud: {
+        endpoint: 'email',
+        method: 'DELETE',
+        pathBuilder: ({ emailId, jobId }) => `email/${encodeURIComponent(emailId)}/read-aloud/${encodeURIComponent(jobId)}`
+    },
     searchEmails: {
         endpoint: 'emails/search',
         method: 'GET',
