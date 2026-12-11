@@ -11,6 +11,7 @@ import ConfirmDialog from '../components/common/ConfirmDialog';
 import { ChevronDown, ChevronUp, GripHorizontal, ListMusic, MoreHorizontal, Play } from 'lucide-react';
 import { openReadAloudStream, supportsReadAloudStreaming } from '../utils/streamReadAloud';
 import { getStoredRecordings, isPreparingRecording, nextRecording, storeRecordings } from '../utils/readAloudQueue';
+import { isDeleteKeyboardShortcut } from '../utils/mailActions';
 import {
     clampReadSummaryPosition
 } from '../utils/readSummaryPanel';
@@ -243,6 +244,13 @@ const ReadSummaryPlayer = ({
 
 
 const emptyQueue = { items: [], activeId: '', visible: false, finished: false };
+const hasSavedRecording = item => item?.status === 'ready' && Boolean(item.job?.job_id);
+const consumeDeleteShortcut = (event) => {
+    if (!isDeleteKeyboardShortcut(event)) return false;
+    event.preventDefault();
+    event.stopPropagation();
+    return true;
+};
 const playerButton = 'grid h-9 w-9 shrink-0 place-items-center rounded-md text-slate-200 hover:bg-slate-700 focus-visible:outline focus-visible:outline-blue-300 disabled:opacity-40';
 
 export const ReadSummaryProvider = ({ children }) => {
@@ -259,6 +267,7 @@ export const ReadSummaryProvider = ({ children }) => {
     const [expanded, setExpanded] = useState(false);
     const playlistId = useId();
     const [deleteTarget, setDeleteTarget] = useState(null);
+    const deleteDialogOpen = Boolean(deleteTarget);
     const [toast, setToast] = useState({ open: false, message: '', severity: 'success' });
     const [contextMenu, setContextMenu] = useState(null);
     const [voices, setVoices] = useState([]);
@@ -266,6 +275,7 @@ export const ReadSummaryProvider = ({ children }) => {
     const [voicesLoading, setVoicesLoading] = useState(false);
     const [voicesError, setVoicesError] = useState('');
     const panelRef = useRef(null);
+    const playlistToggleRef = useRef(null);
     const menuRef = useRef(null);
     const dragRef = useRef(null);
     const changeQueue = useCallback((change) => {
@@ -556,6 +566,16 @@ export const ReadSummaryProvider = ({ children }) => {
         };
     }, [contextMenu, dismissMenu]);
 
+    const requestRecordingDeletion = (item) => {
+        if (hasSavedRecording(item)) setDeleteTarget(item);
+    };
+
+    useEffect(() => {
+        if (!deleteDialogOpen) return undefined;
+        window.addEventListener('keydown', consumeDeleteShortcut, true);
+        return () => window.removeEventListener('keydown', consumeDeleteShortcut, true);
+    }, [deleteDialogOpen]);
+
     const deleteRecording = async () => {
         const item = deleteTarget;
         if (!item || item.deleting) return;
@@ -569,6 +589,7 @@ export const ReadSummaryProvider = ({ children }) => {
             return;
         }
         removeRecording(item.emailId);
+        window.requestAnimationFrame(() => playlistToggleRef.current?.focus());
     };
 
     const onAudioError = useCallback((source) => {
@@ -637,7 +658,7 @@ export const ReadSummaryProvider = ({ children }) => {
     const menuOptions = contextMenu?.emailId ? [
         ...(menuItem ? [
             { label: 'Remove from queue', run: () => removeRecording(menuItem.emailId) },
-            ...(menuItem.status === 'ready' ? [{ label: 'Delete saved audio', run: () => setDeleteTarget(menuItem) }] : [])
+            ...(hasSavedRecording(menuItem) ? [{ label: 'Delete saved audio', run: () => requestRecordingDeletion(menuItem) }] : [])
         ] : []),
         { label: 'Rebuild summary', disabled: isPreparingRecording(menuItem), run: () => startReadSummary(contextMenu.emailId, { subject: contextMenu.subject, force: true }) }
     ] : [
@@ -662,13 +683,13 @@ export const ReadSummaryProvider = ({ children }) => {
                 <section ref={panelRef} aria-label="Read-aloud player"
                     style={panelPosition && { left: panelPosition.x, top: panelPosition.y }}
                     className={'fixed z-[80] w-[min(24rem,calc(100vw-2rem))] rounded-2xl border border-slate-700 bg-slate-900 text-white shadow-2xl ' + (panelPosition ? '' : 'bottom-4 right-4')}
-                    onContextMenu={openReadSummaryMenu}>
+                    onContextMenu={openReadSummaryMenu} onKeyDown={consumeDeleteShortcut}>
                     <div className="flex items-center gap-1 px-3 py-1">
                         <div onPointerDown={startPanelDrag} className="flex h-9 min-w-0 flex-1 touch-none cursor-grab items-center gap-2 font-semibold active:cursor-grabbing">
                             <GripHorizontal size={16} aria-hidden="true" className="shrink-0 text-slate-400" />
                             <span className="truncate text-sm">Read aloud</span>
                         </div>
-                        <button type="button" aria-expanded={expanded} aria-controls={playlistId} onClick={() => setExpanded(open => !open)}
+                        <button ref={playlistToggleRef} type="button" aria-expanded={expanded} aria-controls={playlistId} onClick={() => setExpanded(open => !open)}
                             className="flex h-9 items-center gap-1.5 rounded-md px-2 text-xs font-medium text-slate-100 hover:bg-slate-700 focus-visible:outline focus-visible:outline-blue-300">
                             Playlist ({queue.items.length}) {expanded ? <ChevronUp size={14} aria-hidden="true" /> : <ChevronDown size={14} aria-hidden="true" />}
                         </button>
@@ -702,8 +723,13 @@ export const ReadSummaryProvider = ({ children }) => {
                     <ul id={playlistId} hidden={!expanded} aria-label="Read-aloud playlist" className="max-h-[min(15rem,35dvh)] overflow-y-auto rounded-b-2xl border-t border-slate-700 bg-slate-950 py-1">
                         {queue.items.length === 0 && <li className="px-4 py-3 text-sm text-slate-300">Click an email’s headphones to add it.</li>}
                         {queue.items.map(item => (
-                            <li key={item.emailId} aria-current={item.emailId === queue.activeId ? 'true' : undefined}
-                                className={'flex items-center gap-1 px-2 ' + (item.emailId === queue.activeId ? 'bg-blue-950/70' : 'hover:bg-slate-900')}
+                            <li key={item.emailId} tabIndex={0} aria-current={item.emailId === queue.activeId ? 'true' : undefined}
+                                aria-keyshortcuts={hasSavedRecording(item) ? 'Delete Backspace' : undefined}
+                                className={'flex items-center gap-1 px-2 focus-visible:outline focus-visible:-outline-offset-2 focus-visible:outline-blue-300 ' + (item.emailId === queue.activeId ? 'bg-blue-950/70' : 'hover:bg-slate-900')}
+                                onClick={event => { if (!event.target.closest('button')) event.currentTarget.focus(); }}
+                                onKeyDown={event => {
+                                    if (consumeDeleteShortcut(event) && !event.repeat) requestRecordingDeletion(item);
+                                }}
                                 onContextMenu={event => openReadSummaryMenu(event, item.emailId, item.subject)}>
                                 <button type="button" className={playerButton} aria-label={(item.status === 'error' ? 'Retry ' : 'Play ') + item.subject}
                                     onClick={() => playRecording(item)}>
@@ -731,6 +757,13 @@ export const ReadSummaryProvider = ({ children }) => {
                     className="fixed z-[90] w-48 rounded-lg border border-slate-600 bg-slate-900 py-1 text-white shadow-xl"
                     style={{ left: Math.max(8, Math.min(contextMenu.x, window.innerWidth - 200)), top: Math.max(8, Math.min(contextMenu.y, window.innerHeight - menuOptions.length * 36 - 16)) }}
                     onKeyDown={event => {
+                        if (consumeDeleteShortcut(event)) {
+                            if (!event.repeat && hasSavedRecording(menuItem)) {
+                                dismissMenu(true);
+                                requestRecordingDeletion(menuItem);
+                            }
+                            return;
+                        }
                         if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
                         event.preventDefault();
                         const buttons = Array.from(event.currentTarget.querySelectorAll('button:not(:disabled)'));
@@ -744,7 +777,7 @@ export const ReadSummaryProvider = ({ children }) => {
                     ))}
                 </div>
             )}
-            <ConfirmDialog open={Boolean(deleteTarget)} title="Delete saved audio?"
+            <ConfirmDialog open={deleteDialogOpen} title="Delete saved audio?"
                 message="Mailshot will remove this recording. You can generate it again from the email."
                 confirmLabel="Delete audio" onConfirm={deleteRecording}
                 onCancel={() => { if (!deleteTarget?.deleting) setDeleteTarget(null); }} loading={Boolean(deleteTarget?.deleting)} />
