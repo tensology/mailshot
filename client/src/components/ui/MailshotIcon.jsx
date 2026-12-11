@@ -144,7 +144,7 @@ const MailshotIcon = ({ name = 'mail', size = 24, className = '', title, active 
             <path d="M5 5.5c3-2 11-2 14 0" fill="none" stroke="white" strokeOpacity=".25" strokeWidth="1" />
             <g transform="translate(3 3) scale(.75)" fill="none" stroke="white" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
                 <g
-                    className={isRefresh && active ? 'animate-spin' : undefined}
+                    className={isRefresh && active ? 'animate-spin [animation-direction:reverse]' : undefined}
                     style={isRefresh ? { transformOrigin: '12px 12px' } : undefined}
                 >
                     {glyph(name)}
