@@ -1,15 +1,5 @@
 const PANEL_MARGIN = 16;
 
-export const getDefaultReadSummaryPosition = ({
-    viewportWidth = 0,
-    viewportHeight = 0,
-    panelWidth = 384,
-    panelHeight = 160
-} = {}) => ({
-    x: PANEL_MARGIN,
-    y: Math.max(PANEL_MARGIN, viewportHeight - panelHeight - PANEL_MARGIN)
-});
-
 export const clampReadSummaryPosition = ({
     x = PANEL_MARGIN,
     y = PANEL_MARGIN,

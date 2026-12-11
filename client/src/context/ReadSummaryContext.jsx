@@ -654,14 +654,14 @@ export const ReadSummaryProvider = ({ children }) => {
             {children}
             {!queue.visible && queue.items.length > 0 && (
                 <button type="button" onClick={() => { setExpanded(true); changeQueue(state => ({ ...state, visible: true })); }}
-                    className="fixed bottom-4 left-4 z-[80] flex items-center gap-2 rounded-lg bg-slate-900 px-3 py-2 text-sm text-white shadow-lg">
+                    className="fixed bottom-4 right-4 z-[80] flex items-center gap-2 rounded-lg bg-slate-900 px-3 py-2 text-sm text-white shadow-lg">
                     <ListMusic size={18} aria-hidden="true" /> Open player ({queue.items.length})
                 </button>
             )}
             {queue.visible && (
                 <section ref={panelRef} aria-label="Read-aloud player"
                     style={panelPosition && { left: panelPosition.x, top: panelPosition.y }}
-                    className={'fixed z-[80] w-[min(24rem,calc(100vw-2rem))] rounded-2xl border border-slate-700 bg-slate-900 text-white shadow-2xl ' + (panelPosition ? '' : 'bottom-4 left-4')}
+                    className={'fixed z-[80] w-[min(24rem,calc(100vw-2rem))] rounded-2xl border border-slate-700 bg-slate-900 text-white shadow-2xl ' + (panelPosition ? '' : 'bottom-4 right-4')}
                     onContextMenu={openReadSummaryMenu}>
                     <div className="flex items-center gap-1 px-3 py-1">
                         <div onPointerDown={startPanelDrag} className="flex h-9 min-w-0 flex-1 touch-none cursor-grab items-center gap-2 font-semibold active:cursor-grabbing">

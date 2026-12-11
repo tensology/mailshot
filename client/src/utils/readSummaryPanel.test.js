@@ -1,19 +1,18 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import {
-    clampReadSummaryPosition,
-    getDefaultReadSummaryPosition
-} from './readSummaryPanel.js';
+import { clampReadSummaryPosition } from './readSummaryPanel.js';
 
-test('default read summary position starts at bottom left', () => {
-    assert.deepEqual(getDefaultReadSummaryPosition({
+test('docking at the bottom right keeps the player inside the viewport', () => {
+    assert.deepEqual(clampReadSummaryPosition({
+        x: 1200,
+        y: 800,
         viewportWidth: 1200,
         viewportHeight: 800,
         panelWidth: 384,
         panelHeight: 160
     }), {
-        x: 16,
+        x: 800,
         y: 624
     });
 });
