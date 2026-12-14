@@ -440,18 +440,21 @@ const ViewEmail = () => {
 
     const readSummaryLoading = readSummaryPendingEmailIds.has(primaryEmail._id);
     const readAloudReady = primaryEmail.read_aloud_status === 'ready';
-    const renderMessageAttachments = (message) => {
+    const renderMessageAttachments = (message, { inDraft = false } = {}) => {
         const messageAttachments = getVisibleAttachments(message);
         if (!messageAttachments.length) {
             return null;
         }
 
         return (
-            <footer className="mx-auto mt-3 w-full border-t border-slate-200 dark:border-slate-700 bg-slate-50/80 dark:bg-slate-950/80 px-3 py-4 sm:rounded-md sm:border">
+            <footer className={inDraft
+                ? 'mt-4 w-full border-t border-green-200 dark:border-green-800 pt-4'
+                : 'mx-auto mt-3 w-full border-t border-slate-200 dark:border-slate-700 bg-slate-50/80 dark:bg-slate-950/80 px-3 py-4 sm:rounded-md sm:border'}
+            >
                 <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                     <div>
-                        <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">Attachments</h2>
-                        <p className="text-xs text-slate-500 dark:text-slate-400">
+                        <h2 className={`text-sm font-semibold ${inDraft ? 'text-green-950 dark:text-green-100' : 'text-slate-900 dark:text-slate-100'}`}>Attachments</h2>
+                        <p className={`text-xs ${inDraft ? 'text-green-700 dark:text-green-300' : 'text-slate-500 dark:text-slate-400'}`}>
                             {messageAttachments.length} file{messageAttachments.length === 1 ? '' : 's'}
                         </p>
                     </div>
@@ -459,7 +462,9 @@ const ViewEmail = () => {
                         <button
                             type="button"
                             onClick={() => downloadMessageAttachment(`${message._id}/attachments.zip`, `${message.subject || 'attachments'}.zip`)}
-                            className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 transition hover:bg-slate-50 dark:hover:bg-slate-950"
+                            className={`inline-flex items-center gap-1.5 rounded-md border px-3 py-2 text-xs font-semibold transition ${inDraft
+                                ? 'border-green-300 dark:border-green-700 bg-white dark:bg-green-900/60 text-green-800 dark:text-green-100 hover:bg-green-100/70 dark:hover:bg-green-900'
+                                : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-950'}`}
                         >
                             <MailshotIcon name="download" size={20} />
                             Download all
@@ -494,14 +499,18 @@ const ViewEmail = () => {
                         return (
                             <article
                                 key={`${attachment.emailId}-${attachment.attachment_id}`}
-                                className="overflow-hidden rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-sm"
+                                className={`overflow-hidden rounded-md border shadow-sm ${inDraft
+                                    ? 'border-green-200 dark:border-green-700 bg-white/90 dark:bg-green-900/40'
+                                    : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900'}`}
                                 onDoubleClick={openPreview}
                             >
                                 <button
                                     type="button"
                                     disabled={!canPreview}
                                     onClick={openPreview}
-                                    className="flex h-24 w-full items-center justify-center bg-slate-100 dark:bg-slate-800 disabled:cursor-default"
+                                    className={`flex h-24 w-full items-center justify-center disabled:cursor-default ${inDraft
+                                        ? 'bg-green-100/70 dark:bg-green-900/60'
+                                        : 'bg-slate-100 dark:bg-slate-800'}`}
                                     aria-label={canPreview ? `Preview ${filename}` : filename}
                                 >
                                     <MailshotFileIcon filename={filename} contentType={contentType} size={64} />
@@ -511,7 +520,7 @@ const ViewEmail = () => {
                                         <p className="truncate text-xs font-semibold text-slate-800 dark:text-slate-100" title={filename}>
                                             {filename}
                                         </p>
-                                        <p className="text-xs text-slate-500 dark:text-slate-400">
+                                        <p className={`text-xs ${inDraft ? 'text-green-700 dark:text-green-300' : 'text-slate-500 dark:text-slate-400'}`}>
                                             {attachment.size ? `${Math.round(Number(attachment.size) / 1024)} KB` : contentType || 'File'}
                                         </p>
                                     </div>
@@ -528,7 +537,9 @@ const ViewEmail = () => {
                                             type="button"
                                             disabled={!canPreview}
                                             onClick={openPreview}
-                                            className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 transition hover:bg-slate-50 dark:hover:bg-slate-950"
+                                            className={`inline-flex h-8 w-8 items-center justify-center rounded-md border transition ${inDraft
+                                                ? 'border-green-200 dark:border-green-700 text-green-700 dark:text-green-200 hover:bg-green-50 dark:hover:bg-green-900/70'
+                                                : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-950'}`}
                                             aria-label={canPreview ? `Preview ${filename}` : `No preview for ${filename}`}
                                             title={canPreview ? `Preview ${filename}` : 'Preview unavailable'}
                                         >
@@ -543,20 +554,25 @@ const ViewEmail = () => {
             </footer>
         );
     };
-    const renderMessageLinks = (message) => {
+    const renderMessageLinks = (message, { inDraft = false } = {}) => {
         const messageLinks = getEmbeddableLinks(message);
         if (!messageLinks.length) {
             return null;
         }
 
         return (
-            <footer className="mx-auto mt-3 w-full border-t border-slate-200 dark:border-slate-700 bg-slate-50/80 dark:bg-slate-950/80 px-3 py-4 sm:rounded-md sm:border">
-                <h2 className="mb-3 text-sm font-semibold text-slate-900 dark:text-slate-100">Linked media</h2>
+            <footer className={inDraft
+                ? 'mt-4 w-full border-t border-green-200 dark:border-green-800 pt-4'
+                : 'mx-auto mt-3 w-full border-t border-slate-200 dark:border-slate-700 bg-slate-50/80 dark:bg-slate-950/80 px-3 py-4 sm:rounded-md sm:border'}
+            >
+                <h2 className={`mb-3 text-sm font-semibold ${inDraft ? 'text-green-950 dark:text-green-100' : 'text-slate-900 dark:text-slate-100'}`}>Linked media</h2>
                 <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
                     {messageLinks.map((link) => (
                         <article
                             key={link.embedUrl}
-                            className="group flex min-w-0 items-center gap-2 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-2 shadow-sm transition hover:border-blue-200 dark:hover:border-blue-800 hover:bg-blue-50 dark:hover:bg-blue-950"
+                            className={`group flex min-w-0 items-center gap-2 rounded-md border p-2 shadow-sm transition ${inDraft
+                                ? 'border-green-200 dark:border-green-700 bg-white/90 dark:bg-green-900/40 hover:border-green-300 dark:hover:border-green-600 hover:bg-green-100/70 dark:hover:bg-green-900/70'
+                                : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:border-blue-200 dark:hover:border-blue-800 hover:bg-blue-50 dark:hover:bg-blue-950'}`}
                         >
                             <button
                                 type="button"
@@ -712,13 +728,19 @@ const ViewEmail = () => {
                     </div>
 
                     <div>
-                        {sortedThread.map((message) => (
-                            <div key={message._id || message.messageId}>
-                                <ThreadMessage message={message} isLatest={message._id === latestEmailId} />
-                                {renderMessageAttachments(message)}
-                                {renderMessageLinks(message)}
-                            </div>
-                        ))}
+                        {sortedThread.map((message) => {
+                            const isDraft = message.type === 'drafts';
+                            return (
+                                <div key={message._id || message.messageId}>
+                                    <ThreadMessage message={message} isLatest={message._id === latestEmailId}>
+                                        {isDraft && renderMessageAttachments(message, { inDraft: true })}
+                                        {isDraft && renderMessageLinks(message, { inDraft: true })}
+                                    </ThreadMessage>
+                                    {!isDraft && renderMessageAttachments(message)}
+                                    {!isDraft && renderMessageLinks(message)}
+                                </div>
+                            );
+                        })}
                     </div>
                 </div>
             </div>

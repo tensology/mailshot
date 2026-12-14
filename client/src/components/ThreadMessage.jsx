@@ -15,7 +15,7 @@ const getInitials = (name, email) => {
     return local.slice(0, 2).toUpperCase();
 };
 
-const ThreadMessage = ({ message, isLatest = false }) => {
+const ThreadMessage = ({ message, isLatest = false, children = null }) => {
     const senderName = parseSenderName(message.from);
     const senderEmail = parseSenderEmail(message.from);
     const profilePhoto = getProfilePhoto(senderEmail);
@@ -76,6 +76,7 @@ const ThreadMessage = ({ message, isLatest = false }) => {
                     <QuotedContent body={message.body} bodyHtml={message.body_html} />
                 </div>
             </div>
+            {children}
         </article>
     );
 };
