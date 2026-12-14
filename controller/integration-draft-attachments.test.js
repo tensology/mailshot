@@ -90,3 +90,17 @@ test('drafts from a draft-only identity cannot be sent from the SMTP mailbox', (
     assert.equal(draftOnlySenderBlock({ from: 'Paul@Tensology.com' }, identities()), '');
     assert.equal(draftOnlySenderBlock(null, identities()), '');
 });
+
+test('mp4 video attachments pass explicit and extension-inferred validation and reject spoofed bytes', () => {
+    const mp4 = Buffer.concat([Buffer.from([0, 0, 0, 24]), Buffer.from('ftypisom'), Buffer.alloc(32, 1)]);
+    const [explicit] = parseDraftAttachments([{ filename: 'demo.mp4', content_type: 'video/mp4', content: mp4.toString('base64') }]);
+    assert.equal(explicit.originalname, 'demo.mp4');
+    assert.equal(explicit.mimetype, 'video/mp4');
+    assert.deepEqual(explicit.buffer, mp4);
+
+    const [inferred] = parseDraftAttachments([{ filename: 'walkthrough.mp4', content: mp4.toString('base64') }]);
+    assert.equal(inferred.mimetype, 'video/mp4');
+
+    const fake = Buffer.from('not a real mp4 file').toString('base64');
+    assert.throws(() => parseDraftAttachments([{ filename: 'fake.mp4', content_type: 'video/mp4', content: fake }]), /does not look like/);
+});

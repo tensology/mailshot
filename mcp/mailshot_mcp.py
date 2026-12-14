@@ -176,8 +176,8 @@ def _whoami():
 
 def _draft_body(args):
     body = {}
-    for field in ("to", "cc", "bcc", "subject", "text", "html", "inReplyTo", "references"):
-        if args.get(field) not in (None, ""):
+    for field in ("to", "cc", "bcc", "subject", "text", "html", "inReplyTo", "references", "attachments"):
+        if args.get(field) not in (None, "", []):
             body[field] = args[field]
     return body
 
@@ -189,6 +189,19 @@ def _q(value):
 STR = {"type": "string"}
 INT = {"type": "integer"}
 RECIP = {"type": ["string", "array"], "items": {"type": "string"}, "description": "Comma-separated string or list of addresses"}
+ATTACHMENTS = {
+    "type": "array",
+    "description": "Optional base64 file attachments (max 10 files, 10MB per file, 15MB total decoded).",
+    "items": {
+        "type": "object",
+        "required": ["filename", "content"],
+        "properties": {
+            "filename": STR,
+            "content_type": STR,
+            "content": STR,
+        },
+    },
+}
 SECTIONS = ["inbox", "incoming", "sent", "drafts", "archived", "spam", "bin", "trash", "starred", "allmail"]
 
 TOOLS = [
@@ -222,11 +235,11 @@ TOOLS = [
      "run": lambda a: _call("GET", f"mail/drafts/{_q(a['id'])}")},
     {"name": "mailshot_create_draft",
      "description": "Save a NEW draft in Mailshot. Never sends.",
-     "inputSchema": {"type": "object", "properties": {"to": RECIP, "cc": RECIP, "bcc": RECIP, "subject": STR, "text": STR, "html": STR, "inReplyTo": STR, "references": STR}},
+     "inputSchema": {"type": "object", "properties": {"to": RECIP, "cc": RECIP, "bcc": RECIP, "subject": STR, "text": STR, "html": STR, "inReplyTo": STR, "references": STR, "attachments": ATTACHMENTS}},
      "run": lambda a: _call("POST", "mail/drafts", body=_draft_body(a), mutation=True)},
     {"name": "mailshot_update_draft",
      "description": "Update an existing draft by id. Never sends.",
-     "inputSchema": {"type": "object", "required": ["id"], "properties": {"id": STR, "to": RECIP, "cc": RECIP, "bcc": RECIP, "subject": STR, "text": STR, "html": STR}},
+     "inputSchema": {"type": "object", "required": ["id"], "properties": {"id": STR, "to": RECIP, "cc": RECIP, "bcc": RECIP, "subject": STR, "text": STR, "html": STR, "inReplyTo": STR, "references": STR, "attachments": ATTACHMENTS}},
      "run": lambda a: _call("PATCH", f"mail/drafts/{_q(a['id'])}", body=_draft_body(a), mutation=True)},
     {"name": "mailshot_delete_draft",
      "description": "Delete ONE draft by id (refuses non-draft records). Needs the 2026-10-22 API patch.",
