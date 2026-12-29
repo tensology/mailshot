@@ -43,6 +43,11 @@ import {
     __setMailboxStoreForTests as setMailboxStoreForTests
 } from '../services/postgres-mailbox-store.js';
 import { assertOutboundSendAllowed } from '../services/rate-limit.js';
+import {
+    emitMailboxChange,
+    getCachedMailboxCounts,
+    setCachedMailboxCounts
+} from '../services/mailbox-events.js';
 
 const MAIL_TYPES = new Set(['inbox', 'starred', 'snoozed', 'sent', 'drafts', 'bin', 'spam', 'allmail', 'archived', 'everywhere']);
 const COUNT_MAIL_TYPES = ['inbox', 'starred', 'snoozed', 'sent', 'drafts', 'bin', 'spam', 'allmail', 'archived'];
@@ -627,12 +632,28 @@ export const getEmails = async (request, response) => {
 
         if (isMailboxStoreReady()) {
             const repository = getMailboxRepository();
-            emails = await repository.list(filter);
-
             const shouldCompact = request.params.type !== 'drafts';
-            const listEmails = shouldCompact ? compactEmailsBySubject(emails) : emails;
             const page = Math.max(1, Number(request.query.page) || 1);
             const limit = Math.min(100, Math.max(1, Number(request.query.limit) || 50));
+
+            if (typeof repository.listPage === 'function') {
+                const paged = await repository.listPage(filter, {
+                    page,
+                    limit,
+                    compact: shouldCompact
+                });
+                return response.status(200).json({
+                    emails: paged.emails.map(serializeEmailListItem),
+                    total: paged.total,
+                    page: paged.page,
+                    limit: paged.limit,
+                    total_pages: paged.total_pages
+                });
+            }
+
+            emails = await repository.list(filter);
+
+            const listEmails = shouldCompact ? compactEmailsBySubject(emails) : emails;
             const total = listEmails.length;
             const offset = (page - 1) * limit;
             const paginated = listEmails.slice(offset, offset + limit);
@@ -690,22 +711,33 @@ export const getMailboxCounts = async (_, response) => {
         await recalibrateMailTaxonomy();
 
         if (isMailboxStoreReady()) {
+            const cached = getCachedMailboxCounts();
+            if (cached) {
+                return response.status(200).json(cached);
+            }
+
             const repository = getMailboxRepository();
-            const systemUnread = {};
+            let systemUnread = {};
 
-            await Promise.all(COUNT_MAIL_TYPES.map(async (type) => {
-                systemUnread[type] = await repository.count({
-                    ...buildEmailFilter(type),
-                    read: false,
-                    exclude_muted: true
-                });
-            }));
+            if (typeof repository.countSystemUnread === 'function') {
+                systemUnread = await repository.countSystemUnread();
+            } else {
+                await Promise.all(COUNT_MAIL_TYPES.map(async (type) => {
+                    systemUnread[type] = await repository.count({
+                        ...buildEmailFilter(type),
+                        read: false,
+                        exclude_muted: true
+                    });
+                }));
+            }
 
-            return response.status(200).json({
+            const payload = {
                 inbox_unread: systemUnread.inbox || 0,
                 system_unread: systemUnread,
                 label_unread: {}
-            });
+            };
+            setCachedMailboxCounts(payload);
+            return response.status(200).json(payload);
         }
 
         const systemUnread = {};
@@ -855,10 +887,15 @@ export const getEmailThread = async (request, response) => {
                 thread = [email];
             }
 
+            const isPrefetch = String(request.query?.prefetch || '') === 'true';
             const ids = [...new Set(thread.map((item) => String(item._id)).filter(Boolean))];
-            if (ids.length) {
+            if (!isPrefetch && ids.length) {
+                const hadUnread = thread.some((item) => !item.read);
                 await repository.updateMany(ids, { read: true });
                 thread = thread.map((item) => ({ ...item, read: true }));
+                if (hadUnread) {
+                    emitMailboxChange({ kind: 'read', ids });
+                }
             }
 
             return response.status(200).json(thread.map(serializeEmail));
@@ -1091,6 +1128,7 @@ export const toggleStarredEmail = async (request, response) => {
         if (isMailboxStoreReady()) {
             const repository = getMailboxRepository();
             await repository.updateMany([id], { starred: value });
+            emitMailboxChange({ kind: 'star', ids: [id] });
             return response.status(201).json('Value is updated');
         }
 
@@ -1128,6 +1166,7 @@ export const toggleReadEmail = async (request, response) => {
         if (isMailboxStoreReady()) {
             const repository = getMailboxRepository();
             await repository.updateMany(ids, { read: value });
+            emitMailboxChange({ kind: 'read', ids });
             return response.status(200).json({ message: 'Read state updated', count: ids.length });
         }
 
@@ -1162,6 +1201,7 @@ export const deleteEmails = async (request, response) => {
             const ids = await resolveBulkEmailSelection(request.body, 'inbox');
             const deleted = await repository.deleteMany(ids);
             deleteReadAloudAssetsForEmails(ids);
+            emitMailboxChange({ kind: 'delete', ids });
             return response.status(200).json({ message: 'emails deleted successfully', count: deleted });
         }
 
@@ -1204,6 +1244,7 @@ export const moveEmailsToBin = async (request, response) => {
             const repository = getMailboxRepository();
             const ids = await resolveBulkEmailSelection(request.body, 'inbox');
             await repository.updateMany(ids, { bin: true, spam: false, starred: false, type: '', archived: false });
+            emitMailboxChange({ kind: 'bin', ids });
             return response.status(201).json({ message: 'emails moved to bin', count: ids.length, ids });
         }
 
@@ -1248,6 +1289,7 @@ export const restoreEmailsFromBin = async (request, response) => {
                 in_inbox: true,
                 type: 'inbox'
             });
+            emitMailboxChange({ kind: 'restore-bin', ids });
             return response.status(200).json({ message: 'emails restored from bin', count: ids.length });
         }
 
@@ -1302,6 +1344,7 @@ export const markEmailsAsSpam = async (request, response) => {
                 bin: false,
                 starred: false
             });
+            emitMailboxChange({ kind: 'spam', ids });
             return response.status(200).json({ message: 'emails marked as spam', count: ids.length });
         }
 
@@ -1369,6 +1412,7 @@ export const muteEmails = async (request, response) => {
             return response.status(503).json('Mailbox store unavailable');
         }
         await getMailboxRepository().updateMany(ids, { muted_until: mutedUntil, read: true });
+        emitMailboxChange({ kind: 'mute', ids });
         return response.status(200).json({ message: 'emails muted', count: ids.length, muted_until: mutedUntil });
     } catch (error) {
         respondServerError(response, error);
@@ -1383,6 +1427,7 @@ export const snoozeEmails = async (request, response) => {
             return response.status(503).json('Mailbox store unavailable');
         }
         await getMailboxRepository().updateMany(ids, { snoozed_until: snoozedUntil });
+        emitMailboxChange({ kind: 'snooze', ids });
         return response.status(200).json({ message: 'emails snoozed', count: ids.length, snoozed_until: snoozedUntil });
     } catch (error) {
         respondServerError(response, error);
@@ -1396,6 +1441,7 @@ export const wakeSnoozedEmails = async (request, response) => {
             return response.status(503).json('Mailbox store unavailable');
         }
         await getMailboxRepository().updateMany(ids, { snoozed_until: null });
+        emitMailboxChange({ kind: 'wake', ids });
         return response.status(200).json({ message: 'emails woken', count: ids.length });
     } catch (error) {
         respondServerError(response, error);
@@ -1416,6 +1462,7 @@ export const restoreEmailsFromSpam = async (request, response) => {
                 archived: false,
                 bin: false
             });
+            emitMailboxChange({ kind: 'restore-spam', ids });
             return response.status(200).json({ message: 'emails restored from spam', count: ids.length });
         }
 
@@ -1472,6 +1519,7 @@ export const archiveEmails = async (request, response) => {
                 bin: false,
                 starred: false
             });
+            emitMailboxChange({ kind: 'archive', ids });
             return response.status(200).json({ message: 'emails archived', count: ids.length, ids });
         }
 
@@ -1525,6 +1573,7 @@ export const restoreArchivedEmails = async (request, response) => {
                 spam: false,
                 bin: false
             });
+            emitMailboxChange({ kind: 'unarchive', ids });
             return response.status(200).json({ message: 'emails unarchived', count: ids.length, ids });
         }
 

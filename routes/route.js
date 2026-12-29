@@ -75,6 +75,7 @@ import {
 } from '../controller/settings-controller.js';
 
 import { requireAuth, requireAccountContext } from '../middleware/auth.js';
+import { streamMailboxEvents } from '../services/mailbox-events.js';
 import { serveReadAloudStream } from '../controller/read-aloud-stream-controller.js';
 import {
     getDevSettings,
@@ -99,6 +100,7 @@ routes.get('/auth/status', getAuthStatus);
 routes.post('/auth/login', login);
 routes.get('/auth/me', getCurrentSession);
 routes.post('/auth/logout', logout);
+routes.get('/emails/events', streamMailboxEvents);
 
 routes.use(requireAuth);
 

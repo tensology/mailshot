@@ -152,7 +152,7 @@
   }
 
   to {
-    transform: translateX(calc(var(--mailshot-marquee-distance, 640px) * -1));
+    transform: translateX(-50%);
   }
 }
 

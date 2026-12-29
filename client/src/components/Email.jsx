@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { memo, useRef } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import useApi from '../hooks/useApi';
 import { API_URLS } from '../services/api.urls';
@@ -10,49 +10,24 @@ import {
     parseAddressList,
 } from '../utils/emailFormatter';
 import { markEmailReadInCache } from '../utils/emailListCache';
+import { prefetchThread } from '../utils/threadCache';
 import { getLabelDisplayName } from '../utils/labels';
 import { getEmailMailboxType } from '../utils/mailActions';
 import MailshotIcon from './ui/MailshotIcon';
 
-const MARQUEE_SPEED_PX_PER_SECOND = 46;
 const DOUBLE_TAP_MS = 320;
 
 const MarqueePreview = ({ children }) => {
-    const copyRef = useRef(null);
-    const [metrics, setMetrics] = useState({ distance: 640, duration: 14 });
-
-    useEffect(() => {
-        const updateMetrics = () => {
-            const copyWidth = copyRef.current?.getBoundingClientRect().width || 0;
-            if (!copyWidth) {
-                return;
-            }
-
-            setMetrics({
-                distance: copyWidth,
-                duration: Math.max(10, copyWidth / MARQUEE_SPEED_PX_PER_SECOND)
-            });
-        };
-
-        updateMetrics();
-        const observer = new ResizeObserver(updateMetrics);
-        if (copyRef.current) {
-            observer.observe(copyRef.current);
-        }
-
-        return () => observer.disconnect();
-    }, [children]);
+    const textLength = typeof children === 'string' ? children.length : 80;
+    const duration = Math.max(10, Math.round(textLength * 0.16));
 
     return (
         <span className="mailshot-marquee-viewport hidden min-w-0 flex-1 text-slate-500 dark:text-slate-400 sm:inline-flex">
             <span
                 className="mailshot-marquee-track"
-                style={{
-                    '--mailshot-marquee-distance': `${metrics.distance}px`,
-                    '--mailshot-marquee-duration': `${metrics.duration}s`
-                }}
+                style={{ '--mailshot-marquee-duration': `${duration}s` }}
             >
-                <span ref={copyRef} className="mailshot-marquee-copy">{children}</span>
+                <span className="mailshot-marquee-copy">{children}</span>
                 <span className="mailshot-marquee-copy" aria-hidden="true">{children}</span>
             </span>
         </span>
@@ -63,6 +38,7 @@ const Email = ({
     email,
     index,
     setStarredEmail,
+    onToggleStar,
     checkedEmails,
     highlightedEmail,
     labelNameMap,
@@ -112,8 +88,19 @@ const Email = ({
 
     const toggleStarredEmail = async (event) => {
         event.stopPropagation();
-        await toggleStarredEmailService.call({ id: email._id, value: !email.starred });
+        const nextStarred = !email.starred;
+        if (typeof onToggleStar === 'function') {
+            onToggleStar(email._id, nextStarred);
+            return;
+        }
+        await toggleStarredEmailService.call({ id: email._id, value: nextStarred });
         setStarredEmail((prevState) => !prevState);
+    };
+
+    const handlePrefetch = () => {
+        if (!isDraft && email?._id) {
+            prefetchThread(email._id);
+        }
     };
 
     const handleCheckboxClick = (event) => {
@@ -188,6 +175,8 @@ const Email = ({
             role="button"
             tabIndex={0}
             onClick={handleRowClick}
+            onMouseEnter={handlePrefetch}
+            onFocus={handlePrefetch}
             onKeyDown={openEmailFromKeyboard}
             data-email-row-id={email._id}
             aria-selected={isHighlighted}
@@ -328,4 +317,4 @@ const Email = ({
     );
 };
 
-export default Email;
+export default memo(Email);

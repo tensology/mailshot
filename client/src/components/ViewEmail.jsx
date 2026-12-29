@@ -11,6 +11,7 @@ import {
     setActionNotice,
     emitEmailsRestored
 } from '../utils/emailListCache';
+import { getCachedThread, setCachedThread } from '../utils/threadCache';
 import {
     buildForwardBody,
     buildForwardHtml,
@@ -68,14 +69,14 @@ const ViewEmail = () => {
         startReadSummary,
         openReadSummaryMenu
     } = useReadSummary();
-    const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
-    const [thread, setThread] = useState([]);
-    const [snackbar, setSnackbar] = useState({ open: false, message: '', severity: 'success' });
-    const [loadError, setLoadError] = useState('');
-    const [previewItem, setPreviewItem] = useState(null);
     const { type, id } = useParams();
     const navigate = useNavigate();
     const location = useLocation();
+    const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+    const [thread, setThread] = useState(() => getCachedThread(id) || []);
+    const [snackbar, setSnackbar] = useState({ open: false, message: '', severity: 'success' });
+    const [loadError, setLoadError] = useState('');
+    const [previewItem, setPreviewItem] = useState(null);
     const labelFilter = new URLSearchParams(location.search).get('label');
     const backUrl = `/emails/${labelFilter ? 'allmail' : type || 'inbox'}${location.search || ''}`;
     const toolbarButtonClass = 'border-0 bg-transparent shadow-none hover:bg-transparent hover:shadow-none';
@@ -100,26 +101,40 @@ const ViewEmail = () => {
     }, [id]);
 
     useEffect(() => {
+        let cancelled = false;
         const loadThread = async () => {
             if (!id) {
                 return;
             }
 
+            const cached = getCachedThread(id);
+            if (cached?.length) {
+                setThread(cached.map((message) => ({ ...message, read: true })));
+                markEmailReadInCache([id, ...cached.map((message) => message._id)]);
+            }
+
             setLoadError('');
-            const result = await getThreadService.call({}, `${id}/thread`);
+            const result = await getThreadService.call({}, `${id}/thread`, { silent: Boolean(cached?.length) });
+            if (cancelled) {
+                return;
+            }
             if (result.error) {
-                setLoadError(result.error);
-                setThread([]);
+                if (!cached?.length) {
+                    setLoadError(result.error);
+                    setThread([]);
+                }
                 return;
             }
 
             const messages = Array.isArray(result.data) ? result.data : [];
-            setThread(messages.map((message) => ({ ...message, read: true })));
-            markEmailReadInCache([id, ...messages.map((message) => message._id)]);
-            requestMailboxCountsRefresh();
+            const readMessages = messages.map((message) => ({ ...message, read: true }));
+            setThread(readMessages);
+            setCachedThread(id, readMessages);
+            markEmailReadInCache([id, ...readMessages.map((message) => message._id)]);
         };
 
         loadThread();
+        return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [id]);
 
@@ -140,19 +155,47 @@ const ViewEmail = () => {
         }
 
         const onKeyDown = (event) => {
-            if (!isDeleteKeyboardShortcut(event)) {
+            const target = event.target;
+            const isEditable = target && (
+                target.tagName === 'INPUT'
+                || target.tagName === 'TEXTAREA'
+                || target.tagName === 'SELECT'
+                || target.isContentEditable
+            );
+            if (isEditable || event.metaKey || event.ctrlKey || event.altKey) {
                 return;
             }
 
-            event.preventDefault();
-            setConfirmDeleteOpen(true);
+            if (isDeleteKeyboardShortcut(event)) {
+                event.preventDefault();
+                setConfirmDeleteOpen(true);
+                return;
+            }
+
+            const key = String(event.key || '').toLowerCase();
+            if (key === 'escape') {
+                event.preventDefault();
+                navigate(backUrl);
+            } else if (key === 'e' && !['bin', 'spam', 'sent', 'drafts'].includes(type || '')) {
+                event.preventDefault();
+                toggleArchive();
+            } else if (key === 'r') {
+                event.preventDefault();
+                openReplyDraft(primaryEmail, 'reply');
+            } else if (key === 'a') {
+                event.preventDefault();
+                openReplyDraft(primaryEmail, 'reply-all');
+            } else if (key === 'f') {
+                event.preventDefault();
+                openReplyDraft(primaryEmail, 'forward');
+            }
         };
 
         window.addEventListener('keydown', onKeyDown);
         return () => window.removeEventListener('keydown', onKeyDown);
-    }, [confirmDeleteOpen, primaryEmail]);
+    }, [confirmDeleteOpen, primaryEmail, backUrl, type]);
 
-    if (getThreadService.isLoading) {
+    if (getThreadService.isLoading && thread.length === 0) {
         return (
             <div className="flex items-center justify-center gap-3 py-16">
                 <Spinner size={28} />

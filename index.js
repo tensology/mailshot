@@ -152,7 +152,7 @@ const boot = async () => {
     }
 
     startMailboxSync({
-        intervalMs: Number(process.env.MAILBOX_POLL_INTERVAL_MS || 60000),
+        intervalMs: Number(process.env.MAILBOX_POLL_INTERVAL_MS || 20000),
         enabled: syncEnabled
     });
     startReadAloudCleanup();

@@ -18,6 +18,8 @@ import {
     emitEmailsRestored,
     markEmailReadInCache
 } from '../utils/emailListCache';
+import { prefetchThreadsBatch } from '../utils/threadCache';
+import { MAILBOX_REALTIME_EVENT } from '../hooks/useMailboxRealtime';
 import ConfirmDialog from './common/ConfirmDialog';
 import Button from './ui/Button';
 import IconButton from './ui/IconButton';
@@ -197,6 +199,7 @@ const Emails = () => {
     const snoozeEmailsService = useApi(API_URLS.snoozeEmails);
     const wakeSnoozedEmailsService = useApi(API_URLS.wakeSnoozedEmails);
     const toggleReadService = useApi(API_URLS.toggleReadMail);
+    const toggleStarredService = useApi(API_URLS.toggleStarredMails);
     const startSummarizeAllService = useApi(API_URLS.startSummarizeAll);
     const getSummarizeAllStatusService = useApi(API_URLS.getSummarizeAllStatus);
 
@@ -266,6 +269,9 @@ const Emails = () => {
         setLoadError('');
         writeEmailListCache(cacheParams, normalized.emails);
         setHasCache(true);
+        if (listMailboxType !== 'drafts' && normalized.emails.length > 0) {
+            prefetchThreadsBatch(normalized.emails.slice(0, 6).map((item) => item._id), 5);
+        }
         return true;
     }, [listMailboxType, labelFilter, searchFilter, participantFilter, unreadFilter, sectionOnlySearch, getEmailsService, page]);
 
@@ -301,15 +307,17 @@ const Emails = () => {
             return { ok: false, error: errorMessage };
         }
 
-        setSyncError('');
-        await fetchEmailList({
-            silent: true,
-            pageOverride: listPage,
-            requestId: listRequestIdOverride ?? listRequestId.current
-        });
-
         const syncedCount = Number(syncPayload?.synced) || 0;
         const skippedCount = Number(syncPayload?.skipped) || 0;
+
+        setSyncError('');
+        if (syncedCount > 0 || !silent) {
+            await fetchEmailList({
+                silent: true,
+                pageOverride: listPage,
+                requestId: listRequestIdOverride ?? listRequestId.current
+            });
+        }
 
         return {
             ok: true,
@@ -335,17 +343,31 @@ const Emails = () => {
             setHasCache(false);
         }
 
-        const fetchPromise = fetchEmailList({
+        await fetchEmailList({
             silent: Boolean(cachedEmails?.length),
             requestId
         });
-        const syncPromise = runMailboxSync({
-            silent: Boolean(cachedEmails?.length),
-            listRequestId: requestId
+    }, [activeTab, labelFilter, searchFilter, participantFilter, unreadFilter, sectionOnlySearch, listCacheParams, fetchEmailList]);
+
+    const handleToggleStar = useCallback(async (emailId, nextStarred) => {
+        setEmails((current) => {
+            const updated = current.map((item) => (
+                item._id === emailId ? { ...item, starred: nextStarred } : item
+            ));
+            const filtered = activeTab === 'starred' && !nextStarred
+                ? updated.filter((item) => item._id !== emailId)
+                : updated;
+            writeEmailListCache(listCacheParams, filtered);
+            return filtered;
         });
 
-        await Promise.all([fetchPromise, syncPromise]);
-    }, [activeTab, labelFilter, searchFilter, participantFilter, unreadFilter, sectionOnlySearch, listCacheParams, fetchEmailList, runMailboxSync]);
+        const result = await toggleStarredService.call({ id: emailId, value: nextStarred }, '', { silent: true });
+        if (result.error) {
+            fetchEmailList({ silent: true });
+            return;
+        }
+        requestMailboxCountsRefresh();
+    }, [activeTab, fetchEmailList, listCacheParams, toggleStarredService]);
 
     const showSyncNotice = useCallback((message) => {
         setSyncNotice(message);
@@ -563,16 +585,28 @@ const Emails = () => {
     }, [emails]);
 
     useEffect(() => {
+        const onRealtimeChange = (event) => {
+            const kind = event.detail?.kind || '';
+            if (kind === 'sync' || kind === 'delete' || kind === 'bin' || kind === 'archive' || kind === 'unarchive' || kind === 'spam' || kind === 'snooze' || kind === 'wake') {
+                fetchEmailList({ silent: true });
+            }
+        };
+
+        window.addEventListener(MAILBOX_REALTIME_EVENT, onRealtimeChange);
+        return () => window.removeEventListener(MAILBOX_REALTIME_EVENT, onRealtimeChange);
+    }, [fetchEmailList]);
+
+    useEffect(() => {
         if (searchFilter || participantFilter || unreadFilter || !SYNC_TYPES.has(activeTab)) {
             return undefined;
         }
 
         const intervalId = setInterval(() => {
-            syncInBackground();
+            fetchEmailList({ silent: true });
         }, BACKGROUND_SYNC_MS);
 
         return () => clearInterval(intervalId);
-    }, [activeTab, participantFilter, searchFilter, syncInBackground, unreadFilter]);
+    }, [activeTab, fetchEmailList, participantFilter, searchFilter, unreadFilter]);
 
     useEffect(() => {
         setSearchInput(searchFilter);
@@ -1604,6 +1638,7 @@ const Emails = () => {
                                 index={index}
                                 key={email._id || email.messageId}
                                 setStarredEmail={setStarredEmail}
+                                onToggleStar={handleToggleStar}
                                 checkedEmails={allMatchingSelected ? pageSelectionIds : selectedEmails}
                                 highlightedEmail={highlightedEmail}
                                 labelNameMap={labelNameMap}

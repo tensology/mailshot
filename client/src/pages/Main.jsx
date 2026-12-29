@@ -3,11 +3,14 @@ import { Outlet } from 'react-router-dom';
 import Header from '../components/layout/Header';
 import Sidebar from '../components/layout/Sidebar';
 import SuspenseLoader from '../components/common/SuspenseLoader';
+import CommandPalette from '../components/CommandPalette';
 import { LayoutProvider } from '../context/LayoutContext';
 import { LabelsProvider } from '../context/LabelsContext';
+import { useMailboxRealtime } from '../hooks/useMailboxRealtime';
 
 const Main = () => {
     const [refreshKey, setRefreshKey] = useState(0);
+    useMailboxRealtime();
 
     return (
         <LabelsProvider>
@@ -22,6 +25,7 @@ const Main = () => {
                             </Suspense>
                         </main>
                     </div>
+                    <CommandPalette />
                 </div>
             </LayoutProvider>
         </LabelsProvider>

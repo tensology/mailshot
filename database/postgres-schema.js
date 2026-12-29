@@ -142,8 +142,15 @@ const MAILBOX_SCHEMA_MIGRATIONS = [
     'ALTER TABLE emails ADD COLUMN IF NOT EXISTS muted_until TIMESTAMPTZ',
     'ALTER TABLE emails ADD COLUMN IF NOT EXISTS snoozed_until TIMESTAMPTZ',
     'ALTER TABLE emails ADD COLUMN IF NOT EXISTS scheduled_send_at TIMESTAMPTZ',
+    "ALTER TABLE emails ADD COLUMN IF NOT EXISTS preview_text TEXT NOT NULL DEFAULT ''",
     'CREATE INDEX IF NOT EXISTS emails_snoozed_until_idx ON emails (snoozed_until) WHERE snoozed_until IS NOT NULL',
-    'CREATE INDEX IF NOT EXISTS emails_scheduled_send_at_idx ON emails (scheduled_send_at) WHERE scheduled_send_at IS NOT NULL'
+    'CREATE INDEX IF NOT EXISTS emails_scheduled_send_at_idx ON emails (scheduled_send_at) WHERE scheduled_send_at IS NOT NULL',
+    'CREATE INDEX IF NOT EXISTS emails_inbox_date_idx ON emails (date_value DESC) WHERE in_inbox = TRUE AND bin = FALSE AND archived = FALSE AND spam = FALSE',
+    'CREATE INDEX IF NOT EXISTS emails_flags_date_idx ON emails (bin, spam, archived, date_value DESC)',
+    'CREATE INDEX IF NOT EXISTS emails_type_date_idx ON emails (type, date_value DESC)',
+    'CREATE INDEX IF NOT EXISTS emails_labels_gin_idx ON emails USING GIN (labels)',
+    'CREATE INDEX IF NOT EXISTS emails_unread_idx ON emails (date_value DESC) WHERE read = FALSE',
+    "CREATE INDEX IF NOT EXISTS emails_fts_idx ON emails USING GIN (to_tsvector('simple', COALESCE(subject, '') || ' ' || COALESCE(from_address, '') || ' ' || COALESCE(to_address, '') || ' ' || COALESCE(body, '')))"
 ];
 
 export const ensurePostgresSchema = async (pool) => {

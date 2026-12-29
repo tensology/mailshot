@@ -14,6 +14,7 @@ import { findLabelRuleForMessage } from './label-rule-store.js';
 import { hasWorkLabel, WORK_LABEL_ARCHIVE_UPDATES } from './work-label.js';
 import { enqueueEmailSummary } from './email-summary-service.js';
 import { getMailboxRepository, isMailboxStoreReady } from './postgres-mailbox-store.js';
+import { emitMailboxChange } from './mailbox-events.js';
 import { applyParsedSearchToFilter, parseSearchQuery } from './search-query.js';
 import { getActiveAccount, runWithAccount } from './account-context.js';
 import { accountCacheFile } from './account-paths.js';
@@ -1064,6 +1065,9 @@ const syncOnce = async () => {
         }
 
         await client.logout();
+        if (synced > 0) {
+            emitMailboxChange({ kind: 'sync', synced });
+        }
         return {
             synced,
             skipped,
@@ -1117,9 +1121,11 @@ export const startMailboxSync = (options = {}) => {
 
         for (const account of accounts) {
             await runWithAccount(account, async () => {
-                const loaded = loadMailboxCacheFromDisk();
-                if (loaded > 0) {
-                    console.log(`Loaded ${loaded} emails from disk cache for ${account.id}`);
+                if (!isMailboxStoreReady()) {
+                    const loaded = loadMailboxCacheFromDisk();
+                    if (loaded > 0) {
+                        console.log(`Loaded ${loaded} emails from disk cache for ${account.id}`);
+                    }
                 }
 
                 try {

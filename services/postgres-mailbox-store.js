@@ -3,6 +3,7 @@ import { ensurePostgresSchema } from '../database/postgres-schema.js';
 import { createMailboxRepository } from './mailbox-repository.js';
 import { listAccounts, getDefaultAccountId } from './accounts-config.js';
 import { getActiveAccount } from './account-context.js';
+import { clearAllMailboxCountsCache } from './mailbox-events.js';
 
 // account id -> { pool, repository }
 const stores = new Map();
@@ -91,6 +92,7 @@ export const __setMailboxStoreForTests = ({
     ready: nextReady = false
 } = {}) => {
     stores.clear();
+    clearAllMailboxCountsCache();
     if (nextPool || nextRepository) {
         stores.set('__test__', { pool: nextPool, repository: nextRepository, account: { id: '__test__' } });
     }
