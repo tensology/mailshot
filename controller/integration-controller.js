@@ -162,6 +162,7 @@ export const listDrafts = async (request, response) => {
 export const createSaveDraftHandler = ({
     idempotent = runIdempotent,
     save = saveDraftEmail,
+    lookup = findEmailRecord,
     identities = () => loadSenderIdentities(),
     signature = applySenderSignature
 } = {}) => async (request, response) => {
@@ -177,7 +178,16 @@ export const createSaveDraftHandler = ({
             from = formatSender(identity);
         }
         const record = await idempotent(request, `mail.draft.${request.params.id || 'new'}`, async () => {
-            let parts = { text: rest.text ?? rest.body ?? '', html: rest.html ?? rest.body_html ?? '' };
+            const existing = request.params.id ? await lookup(request.params.id) : null;
+            const hasKey = (obj, k) => Object.prototype.hasOwnProperty.call(obj, k) && obj[k] !== undefined;
+            let parts = {
+                text: hasKey(rest, 'text') || hasKey(rest, 'body')
+                    ? (rest.text ?? rest.body ?? '')
+                    : (existing?.body ?? ''),
+                html: hasKey(rest, 'html') || hasKey(rest, 'body_html')
+                    ? (rest.html ?? rest.body_html ?? '')
+                    : (existing?.body_html ?? '')
+            };
             // Signature only on draft CREATE; updates (PATCH /drafts/:id) are left untouched.
             if (!request.params.id) {
                 parts = await signature({ from: from || rawFrom, signature: signatureFlag, include_signature: includeSignature }, parts);
@@ -185,10 +195,11 @@ export const createSaveDraftHandler = ({
             const body = {
                 ...rest,
                 ...(request.params.id ? { _id: request.params.id } : {}),
-                ...(from ? { from } : {}),
-                to: normalizeRecipients(rest.to),
-                cc: normalizeRecipients(rest.cc),
-                bcc: normalizeRecipients(rest.bcc),
+                ...(from ? { from } : (existing?.from ? { from: existing.from } : {})),
+                to: hasKey(rest, 'to') ? normalizeRecipients(rest.to) : (existing?.to ?? ''),
+                cc: hasKey(rest, 'cc') ? normalizeRecipients(rest.cc) : (existing?.cc ?? ''),
+                bcc: hasKey(rest, 'bcc') ? normalizeRecipients(rest.bcc) : (existing?.bcc ?? ''),
+                subject: hasKey(rest, 'subject') ? (rest.subject ?? '') : (existing?.subject ?? ''),
                 body: parts.text,
                 body_html: parts.html
             };

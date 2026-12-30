@@ -174,12 +174,65 @@ def _whoami():
             "active": data.get("active"), "audience": data.get("audience"), "scopes": data.get("scopes")}
 
 
-def _draft_body(args):
+def _resolve_attachments(items):
+    import base64
+    import mimetypes
+    out = []
+    for item in items or []:
+        if not isinstance(item, dict):
+            continue
+        file_path = item.get("path") or item.get("file_path")
+        if file_path:
+            p = os.path.expanduser(str(file_path))
+            if not os.path.isfile(p):
+                raise RuntimeError(f"Attachment file not found: {file_path}")
+            with open(p, "rb") as fh:
+                raw = fh.read()
+            filename = item.get("filename") or os.path.basename(p)
+            ctype = item.get("content_type") or mimetypes.guess_type(filename)[0] or "application/octet-stream"
+            out.append({
+                "filename": filename,
+                "content_type": ctype,
+                "content": base64.b64encode(raw).decode("ascii"),
+            })
+        else:
+            out.append(item)
+    return out
+
+
+def _draft_body(args, existing=None):
     body = {}
-    for field in ("to", "cc", "bcc", "subject", "text", "html", "inReplyTo", "references", "attachments"):
-        if args.get(field) not in (None, "", []):
+    if isinstance(existing, dict):
+        field_map = (
+            ("to", "to"),
+            ("cc", "cc"),
+            ("bcc", "bcc"),
+            ("subject", "subject"),
+            ("text", "body"),
+            ("html", "body_html"),
+            ("inReplyTo", "in_reply_to"),
+            ("references", "references"),
+        )
+        for api_key, src_key in field_map:
+            val = existing.get(src_key)
+            if val not in (None, "", []):
+                body[api_key] = val
+    for field in ("to", "cc", "bcc", "subject", "text", "html", "inReplyTo", "references"):
+        if field in args and args.get(field) is not None:
             body[field] = args[field]
+    if args.get("attachments") not in (None, []):
+        body["attachments"] = _resolve_attachments(args["attachments"])
     return body
+
+
+def _update_draft(args):
+    draft_id = _q(args["id"])
+    existing = None
+    try:
+        existing = _call("GET", f"mail/drafts/{draft_id}")
+    except Exception:
+        existing = None
+    return _call("PATCH", f"mail/drafts/{draft_id}", body=_draft_body(args, existing=existing), mutation=True)
 
 
 def _q(value):
@@ -191,11 +244,12 @@ INT = {"type": "integer"}
 RECIP = {"type": ["string", "array"], "items": {"type": "string"}, "description": "Comma-separated string or list of addresses"}
 ATTACHMENTS = {
     "type": "array",
-    "description": "Optional base64 file attachments (max 10 files, 10MB per file, 15MB total decoded).",
+    "description": "Optional file attachments (max 10 files, 10MB per file, 15MB total decoded). Provide either local `path` or inline base64 `content` + `filename`.",
     "items": {
         "type": "object",
-        "required": ["filename", "content"],
         "properties": {
+            "path": STR,
+            "file_path": STR,
             "filename": STR,
             "content_type": STR,
             "content": STR,
@@ -238,9 +292,9 @@ TOOLS = [
      "inputSchema": {"type": "object", "properties": {"to": RECIP, "cc": RECIP, "bcc": RECIP, "subject": STR, "text": STR, "html": STR, "inReplyTo": STR, "references": STR, "attachments": ATTACHMENTS}},
      "run": lambda a: _call("POST", "mail/drafts", body=_draft_body(a), mutation=True)},
     {"name": "mailshot_update_draft",
-     "description": "Update an existing draft by id. Never sends.",
+     "description": "Update an existing draft by id (preserves omitted fields). Never sends.",
      "inputSchema": {"type": "object", "required": ["id"], "properties": {"id": STR, "to": RECIP, "cc": RECIP, "bcc": RECIP, "subject": STR, "text": STR, "html": STR, "inReplyTo": STR, "references": STR, "attachments": ATTACHMENTS}},
-     "run": lambda a: _call("PATCH", f"mail/drafts/{_q(a['id'])}", body=_draft_body(a), mutation=True)},
+     "run": _update_draft},
     {"name": "mailshot_delete_draft",
      "description": "Delete ONE draft by id (refuses non-draft records). Needs the 2026-10-22 API patch.",
      "inputSchema": {"type": "object", "required": ["id"], "properties": {"id": STR}},
