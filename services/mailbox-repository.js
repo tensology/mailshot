@@ -369,7 +369,12 @@ export const createMailboxRepository = ({ pool, deleteAttachmentFileFn = deleteA
                             (
                                 SELECT JSONB_AGG(DISTINCT lbl)
                                 FROM matched m2,
-                                     LATERAL JSONB_ARRAY_ELEMENTS_TEXT(m2.labels) AS lbl
+                                     LATERAL JSONB_ARRAY_ELEMENTS_TEXT(
+                                         CASE
+                                             WHEN JSONB_TYPEOF(m2.labels) = 'array' THEN m2.labels
+                                             ELSE '[]'::jsonb
+                                         END
+                                     ) AS lbl
                                 WHERE m2.thread_key = matched.thread_key
                             ),
                             '[]'::jsonb
